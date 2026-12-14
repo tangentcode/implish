@@ -84,7 +84,7 @@ the b4 one, so the TS version stays the reference for semantics.
 
 #+begin_src sh
 b4/imp-b4 -e '1 + ! 10'           # 1 2 3 4 5 6 7 8 9 10
-b4/imp-b4 -e '1 + 2 * 3'          # 9
+b4/imp-b4 -e '1 + 2 * 3'          # 7
 echo '6 * 7' | b4/imp-b4 -q       # 42
 B4I=~/ver/b4/imp/pas/b4i b4/imp-b4 -e '1 + 2'   # on the Pascal vm
 b4/test                           # all suites; b4/test b4 for just the b4 ones
@@ -134,7 +134,7 @@ buffers stdout until it exits); the =?d= sentinels split the output back
 into lines, and also catch a dirty data stack. Only the interactive
 prompt waits for each result, so the interactive repl needs a =b4i= that
 flushes (Rust). Memory, on the Rust and Pascal vms (stacks sit at the top of the 64k):
-code from =$0100= (it ends near =$0D60=; =b4/test= checks it stays
+code from =$0100= (it ends near =$2190=; =b4/test= checks it stays
 below =$8000=), the source line at =$8000= (at most 4095 bytes), and
 mm's arena at =$9000=..=$F7F7=, just below the data stack (=$F7F8=). One =b4i=
 process serves the whole session, so later milestones can keep variables
@@ -142,40 +142,49 @@ in vm memory across lines.
 
 * semantics notes
 
-- Implish evaluates infix dyads left to right with no precedence:
-  =1 + 2 * 3= is =9=. The b4 version matches.
+- Implish runs right to left, as in K, with no precedence: a dyad takes
+  the whole expression on its right, so =1 + 2 * 3= is =7= and
+  =2 + 3 * 5 + 7= is =38=. The b4 version follows the rules of
+  =docs/evaluator.md= (the TS version of issue #21): it parses each
+  statement into a small syntax tree, with the arity of each word looked
+  up at that time, and then runs the tree. Arguments run right to left.
 - Ints on b4 are 32-bit cells; the TS version uses js numbers. Overflow
   wraps on b4. The shared tests stay inside 32 bits; the b4-only tests
   pin the wraparound.
 - Tokens follow the TS loader's =lexerTable= order, and need no space
   between them: =1+2= is the int =1= then the symbol =+2= (an undefined
   word), =12x= is =12= then =x=.
-- A monad applies to the noun right after it, and dyads still go left
-  to right: =! 10 + 1= is =(! 10) + 1=.
+- A prefix verb takes one term for each argument, not the rest of the
+  line: =! 10 + 1= is =(! 10) + 1=, and =rev a + 10 * a= is
+  =(rev a) + (10 * a)=. A monad right after a term is postfix (=3 !=).
 - =!10= (no space) is a =!msg2= symbol in the TS lexer, so TS itself
   rejects =1 + !10= (=invalid word class: M=). The tests write =! 10=.
-- =,= : after a =,=, a verb takes the value so far as its first
-  argument, as in TS: a primitive or a named lambda of arity 2 takes
-  the rest of the clause as its second (=1, + 2 * 3= is =7=, =2, g 3=),
-  and one of arity 1 must end the clause (=! 5, rev=; =! 5, rev 1= is
-  an error); arity 0 or 3 is an error. A clause that starts with a
-  noun replaces the value (=1, 2= is =2=). A call's own =,= arguments
-  come first (=g 3, 5=). Tested in =m3.sep= and =m3.comma-verbs=.
+- =,= ends a clause. The clause on its left runs first, and its value
+  is the first item of the clause on its right: a dyad takes it as its
+  left argument (=1, + 2 * 3= is =7=), a monad as its argument
+  (=! 5, rev=), and a verb that still needs arguments gets them from
+  the right clause (=g 3, 5= is =g[3; 5]=). After a noun, a noun is a
+  new statement (=1, 2= is =2=). A =,= with nothing on one side is an
+  error. Tested in =rtl.comma=, =m3.sep= and =m3.comma-verbs=.
+- =;= and =|= end a statement, and so does a term right after a term
+  (=x: 12  y: 34=). The value of a line is the value of its last
+  statement. A =,= never reaches across a =;= (=rtl.statements=).
 - Names are resolved when they are read, as in TS: the lexer makes
   =+ - * ^ ! rev= primitive tokens, but once one of those names is
   bound (=rev: 42=, =rev: {x * 10}=), reading it gives the variable,
   also in lambdas defined before (=m3.shadow-*=). (=!= can't be bound:
-  =!:= isn't a set-word, in TS either.) A noun followed by a noun is a
-  sequence of expressions in TS, whose last is the value; b4 doesn't
-  have sequences yet, so that is an error (=b4.shadow-juxt=).
-- =name:= assigns the rest of its clause (=a: b: 5=, =1 + x: 5=).
-- A lambda of arity 1 applies to the noun after it, like a monad (=f 3 + 1=
-  is =10=); one of arity 2 or 3 takes clauses separated by =,= (=g 1 + 1,
-  2= is =g= of 2 and 2). A named lambda of arity 2 is also a dyad, like
-  =+=, whether or not its name is a primitive's: =1 g 2 g 3= is left to
-  right (=m3.infix-*=). A dyad's right argument is the noun after it, or
-  the clause after a =,= that comes right after it (=1 * , 2 + 3= is 5). A named arity-0 lambda runs when named (=k=). Arity is the
-  highest of =x= / =y= / =z= read in the body (=z= after a second =,=).
+  =!:= isn't a set-word, in TS either.)
+- =name:= assigns all that is on its right in its clause (=a: b: 5=,
+  =1 + x: 5=). A lambda right after a set-word is stored, not called.
+- A lambda of arity 1 takes the term after it, like a monad (=f 3 + 1=
+  is =(f 3) + 1=). A named lambda of arity 2 is also a dyad, like =+=,
+  whether or not its name is a primitive's: =1 g 2 g 3= is
+  =1 g (2 g 3)= (=m3.infix-*=). A named arity-0 lambda runs when named
+  (=k=). Arity is the highest of =x= / =y= / =z= read in the body.
+- A verb with fewer terms than it takes arguments gives a partial
+  application, a value that shows as in TS (=+ 1= is =+[1]=, =g 3= is
+  ={x + y}[3]=, =+= alone is =<fn[_; _]>=). A name that holds one is a
+  verb again. Too many arguments are a valence error (=rtl.partial=).
 - Scope, as TS's =applyIfn=: a call saves =x=, =y= and =z=, binds its
   arguments, and afterwards puts all three back (unbinding any that
   weren't bound), so they are the only locals. Any other name assigned
@@ -186,18 +195,25 @@ in vm memory across lines.
   to save them fails before binding anything, putting them back never
   allocates (so a bind that fails halfway is undone), and a failed
   assignment or verb leaves every variable as it was (=b4.oom-*=).
-- Where TS makes a projection (=f=, =g 3=, =+ 1=), b4 shows the lambda
-  or reports an error; those are in the b4-only suite.
+- Not in b4: verb composition (=rev != is an error; in TS it is a new
+  monad), nil (a lambda with no statement is an error when it is
+  called), and =( )= groups and =[ ]= blocks (=b4.compose=, =b4.nil=,
+  =b4.syntax=).
+- Deep nesting can overflow b4's 256-cell control stack and stop the
+  vm (for example a lambda that calls itself without end). This limit
+  was there before; a chain of dyads does not nest.
 - The null int =0N= is the 32-bit minimum, as =NULL_INT= in the TS
   version, so it prints the same on both.
-- Error text differs for now (the TS version reports =undefined word=,
-  projections etc.); errors are tested in the b4-only suite.
+- Error text is the same as in TS for the errors in the shared suite
+  (undefined word, valence error, a =,= with nothing on one side, a
+  set-word with nothing on its right, a function where a number must
+  be). The b4-only suite has the errors that only b4 reports.
 
 * milestones
 
 ** DONE milestone 1: integer literals and dyads
 - decimal int literals, including negative (=-7=) and =0N=
-- =+ - *= as left-to-right dyads
+- =+ - *= as dyads (left to right at that time; right to left since issue #23)
 - print the result in decimal, like the TS repl; blank line prints nothing
 - errors print =Error: ...= and the session continues
 - tests: shared suite on TS and b4 (Rust), b4-only suite, both as a
@@ -218,7 +234,8 @@ scanning is gone.
 - [X] the rest of the subset the demo needs: =.: :.= comments (they
   nest), =,= separators (not =,name=, TS's unquote), =name:= set-words,
   ={ }= lambdas (a nested token list)
-- [ ] =[ ; ]= and =( )=: no demo line needs them yet
+- [ ] =[ ; ]= and =( )=: one demo line needs =( )= now (=rev (1 2 3 + 10 20 30)=)
+- [X] =;= and =|= statement separators (issue #23)
 
 ** milestone 3: arrays on mm
 Values are int arrays with a rank and shape, allocated with mm.
@@ -256,29 +273,31 @@ The interactions on implish.org's demo page, in order. Each gets a
 shared tanco test whose expected output comes from TS (one session, so
 =x= and =f= carry over):
 
-| # | input              | TS output                  | done |
-|---+--------------------+----------------------------+------|
-| #  | input             | TS output                  | done |
-|----+-------------------+----------------------------+------|
-| 0  | =1 + ! 10=        | =1 2 3 4 5 6 7 8 9 10=     | X    |
-| 1  | =x: 1 2 3=        | =1 2 3=                    | X    |
-| 2  | =x + 10=          | =11 12 13=                 | X    |
-| 3  | =rev 1 2 3=       | =3 2 1=                    | X    |
-| 4  | =2 + rev 1 2 3=   | =5 4 3=                    | X    |
-| 5  | =rev 1 2 3 + 10=  | =13 12 11=                 | X    |
-| 6  | =2 + 3 * 5=       | =25=                       | X    |
-| 7  | =2 ^ ! 5=         | =1 2 4 8 16=               | X    |
-| 8  | =! 5, rev=        | =4 3 2 1 0=                | X    |
-| 9  | =! 10, * 2, + 1=  | =1 3 5 7 9 11 13 15 17 19= | X    |
-| 10 | =f: {x * x}=      | ={x * x}=                  | X    |
-| 11 | =f 7=             | =49=                       | X    |
-| 12 | =g: {x + y * 2}=  | ={x + y * 2}=              | X    |
-| 13 | =g 3, 5=          | =16=                       | X    |
+| #  | input                     | TS output                  | done |
+|----+---------------------------+----------------------------+------|
+| 0  | =1 + ! 10=                | =1 2 3 4 5 6 7 8 9 10=     | X    |
+| 1  | =x: 1 2 3=                | =1 2 3=                    | X    |
+| 2  | =x + 10=                  | =11 12 13=                 | X    |
+| 3  | =rev 1 2 3=               | =3 2 1=                    | X    |
+| 4  | =2 + rev 1 2 3=           | =5 4 3=                    | X    |
+| 5  | =rev 1 2 3 + 10 20 30=    | =13 22 31=                 | X    |
+|    | =rev (1 2 3 + 10 20 30)=  | =33 22 11=                 |      |
+| 6  | =2 + 3 * 5=               | =17=                       | X    |
+| 7  | =2 ^ ! 5=                 | =1 2 4 8 16=               | X    |
+| 8  | =2 + 3, * 5=              | =25=                       | X    |
+| 9  | =! 5, rev=                | =4 3 2 1 0=                | X    |
+| 10 | =! 10, * 2, + 1=          | =1 3 5 7 9 11 13 15 17 19= | X    |
+| 11 | =f: {x * x}=              | ={x * x}=                  | X    |
+| 12 | =f 7=                     | =49=                       | X    |
+| 13 | =g: {x + y * 2}=          | ={x + y * 2}=              | X    |
+| 14 | =g 3, 5=                  | =13=                       | X    |
 
-The tests (=demo.0= .. =demo.13=, and =demo.comments= for the comment
+The tests (=demo.0= .. =demo.14=, and =demo.comments= for the comment
 lines) use the demo's lines exactly, =.: ... :.= comments and all, and
 their expected output came from the TS repl. =web/b4.html= runs the
-same lines at startup: [[file:img/b4-page.png]].
+same lines at startup: [[file:img/b4-page.png]]. The line with the
+=( )= group is not done: b4 has no groups yet, so it has no shared
+test and the page leaves it out (=b4.syntax= has its error).
 
 ** scope: an incunabulum-sized implish
 About the size of Whitney's one-page J interpreter, in implish syntax:
@@ -287,14 +306,15 @@ identity, size/shape, iota, box, plus, catenate, index/from, reshape;
 variable assignment; evaluation over implish's syntax, parsed with pre.
 
 The demo needs a few things beyond that set: =rev=, =^=, =,=
-pipelines, and lambdas ={x * x}= with =x= / =y=. Those are in scope
+clauses, partial applications (for =g 3, 5=), and lambdas ={x * x}= with =x= / =y=. Those are in scope
 because the checklist needs them, as the smallest version that passes
 each demo line.
 
 Cut (not planned): floats and =NUM=, strings, symbols as values, the
 symbol prefixes other than =x:= (=:get 'lit `quote .msg !msg2 @ann
 #ish %file /refn ?err ,unq=, urls, paths), adverbs and =each=,
-projections (=+[1]=), quasiquote, files and urls (=rd wr=), =load= and
+the bracket form of projections (=+[1]= as input), verb composition,
+quasiquote, files and urls (=rd wr=), =load= and
 =eval=, =show= / =xmls= / =look=, async, error text identical to TS
 for errors the shared tests don't cover.
 

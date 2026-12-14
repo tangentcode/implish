@@ -9,11 +9,13 @@
 #   :8000 31 20 2B 20 21 20 31 30 00   # "1 + ! 10", nul-terminated
 #   8000 imp-eval                      # prints 1 2 3 4 5 6 7 8 9 10
 #
-# imp-load turns the line into a token tree, imp-eval evaluates it the
-# way the TypeScript implementation does: dyads left to right with no
-# precedence, a monad (or a lambda) applying to the noun right after
-# it, "name:" assigning the rest of its clause, and "," starting a new
-# clause that gets the value so far (see imp-then).
+# imp-load turns the line into a token tree. imp-eval runs it the way
+# the TypeScript implementation does (docs/evaluator.md): each
+# statement is parsed into a small syntax tree, and that tree runs
+# right to left. a dyad takes all that is on its right, with no
+# precedence. a prefix verb (or lambda) takes one term for each
+# argument. "name:" assigns all that is on its right. ";" ends a
+# statement, and "," ends a clause whose value starts the next clause.
 #
 # arrays, in cells: type rank d0 d1 d2, then the items. d0 is the
 # item count (ranks 0 and 1 only, so far). types:
@@ -24,11 +26,15 @@
 #              variables (name value name value ...)
 #   2 name     a symbol; the items are its bytes (still one cell each)
 #   3 set      a set-word "name:", holding the name
-#   4 lambda   {...}: a node whose d1 is its arity (2 if its body
-#              names y, 1 if x, else 0)
+#   4 lambda   {...}: a node whose d1 is its arity (3 if its body
+#              names z, 2 if y, 1 if x, else 0)
+#   5 fn       a function value: a function and its first arguments
+#              (see "evaluation"); d1 is how many more it takes
+#   6 7 8      syntax tree nodes (see "parsing"); never values
 #
 # a token is a cell: a pointer to one of those arrays, a primitive's
-# index i as i*4+1 (low bits 01), or 2 for the separator ",".
+# index i as i*4+1 (low bits 01), or a separator: 2 for ",", 6 for
+# ";" and $0E for "|".
 #
 # ownership: every array has one owner. the token tree owns its
 # arrays, the variables own theirs; the evaluator copies what it reads
@@ -40,7 +46,10 @@
 # can fail returns normally with E set, and its caller cleans up.
 # output: io 'e buffers characters and b4i ends each input line that
 # printed something with a newline, so imp-eval prints one line.
-# registers: K M S N (pre's), E (error), I (token index), X Y Z F.
+# registers: K M S N (pre's), E (error), X Y Z F (scratch), and the
+# parser's: T (token list), I (token index), L (end of the clause),
+# C H (the value a "," carries, and if it is still to be parsed),
+# B (was the last term a bare verb?), W (a call's verb, for errors).
 # see ../docs/b4.org for the plan.
 
 #-- strings (backtick refs must come after the label) ------
@@ -54,20 +63,28 @@
 :imp-e-iota ."! requires non-negative integer"
 :imp-e-atom ."! needs a single int"
 :imp-e-arg ."missing argument"
-:imp-e-dyad ."no left argument for "
-:imp-e-mon ."not a dyad: "
-:imp-e-nd ."expected a dyad"
 :imp-e-num ."expected number or vector"
 :imp-e-rev ."toArray expects list, vector, or string"
 :imp-e-pow ."^ needs a non-negative exponent"
 :imp-e-cmt ."unterminated comment"
 :imp-e-open ."unclosed {"
 :imp-e-close ."unexpected }"
-:imp-e-cv1 ."arity-1 verb "
-:imp-e-cv1b ." after comma cannot have additional arguments"
-:imp-e-ifn ."IFN arity mismatch: expected "
-:imp-e-got2 .", got 2"
-:imp-e-cvn ."comma-verb sequencing requires verb of arity 1 or 2, got arity "
+:imp-e-got .", got: "
+:imp-e-ifn ."IFN"
+:imp-e-jsf ."JSF"
+:imp-e-set1 ."SET symbol "
+:imp-e-set2 ." has no right-hand side"
+:imp-e-cml ."comma with nothing on its left"
+:imp-e-cmr ."comma followed by nothing"
+:imp-e-val1 ."[project] "
+:imp-e-val2 .": valence error: expected "
+:imp-e-val3 ." args, got "
+:imp-e-nfn ."not a function: "
+:imp-e-comp ."b4 has no verb composition"
+:imp-e-nil ."b4 has no nil: empty function"
+:imp-s-fn1 ."<fn[_]>"
+:imp-s-fn2 ."<fn[_; _]>"
+:imp-s-sc 02 '; 20                           # "; "
 :imp-s-sp 01 20                              # " "
 :imp-s-cm 02 ', 20                           # ", "
 :imp-s-x 01 'x
@@ -115,7 +132,7 @@
 :imp-n imp-d0 ri rt                   # (a-n) item count
 :imp-it c4 ml ad lb 14 ad rt          # (ai-a) address of item i
 :imp-ptr? du lb 03 an c0 eq sw c0 eq nt an rt   # (x-?) is token x an array?
-:imp-node? ri du c1 eq sw lb 04 eq or rt        # (a-?) does a hold tokens?
+:imp-node? ri du c1 eq ov lb 04 eq or sw lb 05 eq or rt   # (a-?) does a hold tokens or values?
 
 :imp-new                              # (tn-a) rank-1 array of n items of type t; 0 on failure
    du li 00 00 01 00 lt nt ov c0 lt or   # n out of range: n*4 would wrap
@@ -274,8 +291,13 @@
 # a dyad is (xy-xyz), a monad (x-xz): z is a new array, or 0 with E
 # set on failure. the caller frees x and y.
 
+:imp-nonum                            # (x-) x isn't ints: an error that says what it is, as TS
+   @E .i zp rt .t li `imp-e-num imp-fail li `imp-e-got imp-puts
+   ri lb 04 eq .i li `imp-e-ifn .e li `imp-e-jsf .t imp-puts rt
+
 :imp-shape2                           # (xy-xyrn) rank and count of an itemwise dyad's result
-   ov ri ov ri or .i li `imp-e-num imp-fail c0 c0 rt .t
+   ov ri .i ov imp-nonum c0 c0 rt .t
+   du ri .i du imp-nonum c0 c0 rt .t
    ov imp-rk ri c0 eq .i du imp-rk ri ov imp-n rt .t   # x is an atom: y's shape
    du imp-rk ri c0 eq .i ov imp-rk ri dc ov imp-n cd sw rt .t   # y is: x's
    ov imp-n ov imp-n ov eq .i c1 sw rt .t
@@ -344,6 +366,7 @@
 #-- showing values --------------------------------------------
 
 :imp-showv                            # (as-) print ints a's items, with counted string s between
+   ov imp-n c0 eq .i zp zp rt .t
    sw du imp-n sw c0 imp-it sw        # (spn)
    .f du ri imp-putn c4 ad
       cd du dc c1 eq nt .i ov imp-puts .t .n
@@ -357,26 +380,43 @@
    lb '{ imp-emit
    du imp-n du .i
       sw c0 imp-it sw                 # (pn)
-      .f du ri cl >imp-showt c4 ad    # a space after each token but the last,
-         cd du dc c1 eq nt .i         # and none before a ,
-            du ri c2 eq nt .i lb 20 imp-emit .t .t .n
+      .f du ri cl >imp-showt c4 ad    # a space after each token but the last
+         cd du dc c1 eq nt .i lb 20 imp-emit .t .n
    .e zp .t zp
    lb '} imp-emit rt
 
 :imp-putp imp-pname imp-puts rt       # (i-) print primitive i's name
 
+:imp-showf                            # (v-) a function value: <fn[_; _]>, +[1], {x + y}[3]
+   du imp-n c1 eq .i                  # a primitive alone
+      lb 0C ad ri c2 eq .i li `imp-s-fn2 .e li `imp-s-fn1 .t imp-puts rt .t
+   du c0 imp-it ri cl >imp-showt      # the function, then its arguments
+   lb '[ imp-emit
+   du imp-n c1 sb sw c1 imp-it sw     # (pn)
+   .f du ri cl >imp-showx c4 ad
+      cd du dc c1 eq nt .i li `imp-s-sc imp-puts .t .n
+   zp lb '] imp-emit rt
+
 :imp-showt                            # (c-) print token c as implish source
    du c2 eq .i zp lb ', imp-emit rt .t
+   du lb 06 eq .i zp lb '; imp-emit rt .t
+   du lb 0E eq .i zp lb '| imp-emit rt .t
    du lb 03 an .i c4 dv imp-putp rt .t
    du ri c0 eq .i imp-showi rt .t
    du ri lb 04 eq .i imp-showl rt .t
+   du ri lb 05 eq .i imp-showf rt .t
    du ri lb 03 eq .i imp-putw lb ': imp-emit rt .t
    imp-putw rt
 
-:imp-show                             # (x-) print value x
+:imp-showx                            # (x-) print value x
    du ri lb 04 eq .i imp-showl rt .t
-   du imp-n c0 eq .i zp lb 0A imp-emit rt .t   # no items: an empty line
+   du ri lb 05 eq .i imp-showf rt .t
    li `imp-s-sp imp-showv rt
+
+:imp-show                             # (x-) print value x as a line's result; 0 prints nothing
+   du c0 eq .i zp rt .t
+   du ri c0 eq .i du imp-n c0 eq .i zp lb 0A imp-emit rt .t .t   # no items: an empty line
+   imp-showx rt
 
 #-- lexing, with pre's matchers -------------------------------
 # each imp-tok starts a token at @K (pre's cursor) by setting @S, the
@@ -460,7 +500,8 @@
       c4 ml c1 ad sw imp-room @E .i sw zp rt .t sw imp-put rt .t
    zp ln lb 02 imp-tok-name rt
 
-:imp-sep-tok imp-room @E .i rt .t c2 imp-put rt   # (t-t) a , at t's end
+:imp-sep-tok sw imp-room @E .i sw zp rt .t sw imp-put rt   # (tc-t) separator c at t's end
+:imp-semi? du lb 06 eq sw lb 0E eq or rt   # (c-?) is token c a ; or a | ?
 
 :imp-seq                              # (t-t?) lex onto t up to the end (?=0) or a } (?=-1)
    .w n1 !M ws* ch @E nt an .d
@@ -493,9 +534,11 @@
    imp-at imp-int @M .i imp-tok-int rt .t
    imp-at imp-cmt @M .i rt .t
    imp-at lb '{ chr @M .i imp-lam rt .t
-   imp-at imp-sep @M .i imp-sep-tok rt .t
+   imp-at imp-sep @M .i c2 imp-sep-tok rt .t
    imp-at lb ', chr @M .i             # ,name is an unquote (TS's UNQ row): not yet
       li `imp-e-lex imp-fail lb ', imp-emit rt .t
+   imp-at lb '; chr @M .i lb 06 imp-sep-tok rt .t   # ; and | end a statement
+   imp-at lb '| chr @M .i lb 0E imp-sep-tok rt .t
    imp-at imp-setw @M .i ln c1 sb lb 03 imp-tok-name rt .t
    imp-at imp-raw @M .i imp-tok-raw rt .t
    li `imp-e-lex imp-fail ch imp-emit rt
@@ -504,9 +547,20 @@
    !K lb 01 c0 imp-new du c0 eq .i rt .t
    imp-seq .i li `imp-e-close imp-fail .t rt
 
-#-- evaluation ------------------------------------------------
-# the tokens are read in order, from @I. a lambda's body runs with
-# @I saved, as a token list of its own.
+#-- parsing ---------------------------------------------------
+# a statement is parsed into a small syntax tree before any of it
+# runs, as in TS (im-parse.mts): the parse looks up each word once, to
+# learn if it is a verb and how many arguments it takes. the parser
+# reads tokens @I..@L-1 (one clause) of the token list @T.
+#
+# a tree node is a token of @T (a leaf: the tree only borrows it), the
+# cell $0A (the value that a , carries, kept in @C), or an array that
+# the tree owns:
+#
+#   6 chain    t d t d t: terms with a dyad between each two. the
+#              first dyad takes all that is on its right
+#   7 call     a verb and its arguments
+#   8 set      a set-word token and the expression it names
 #
 # names are resolved as they are read, as in TS: the lexer makes
 # + - * ^ ! rev primitive tokens, but once the user binds one of those
@@ -519,79 +573,110 @@
    du n1 eq .i zp rt .t
    sw zp @imp-env sw imp-it ri rt     # yes: that binding's name
 
-:imp-lam?                             # (c-?) is c a name bound to a lambda?
-   du imp-ptr? nt .i zp c0 rt .t
-   du ri lb 02 eq nt .i zp c0 rt .t
-   imp-find du n1 eq .i zp c0 rt .t
-   c1 ad @imp-env sw imp-it ri ri lb 04 eq rt
+:imp-parity c4 dv imp-ndy lt .i c2 rt .t c1 rt   # (c-a) how many arguments primitive c takes
 
-:imp-done? @I ov imp-n lt nt rt       # (t-t?) are t's tokens used up?
-:imp-next du @I imp-it ri c1 +I zp imp-res rt   # (t-tc) the next token
-:imp-peek du @I imp-it ri imp-res rt  # (t-tc) the next token, staying put
-
-:imp-sep?                             # (t-t?) is a , next? if so, pass it
-   imp-done? .i c0 rt .t
-   imp-peek c2 eq du .i c1 +I zp .t rt
-
-:imp-more?                            # (t-t?) does the clause go on: a token, not a ,
-   imp-done? .i c0 rt .t @E .i c0 rt .t
-   imp-peek c2 eq nt rt
-
-:imp-args?                            # (t-t?) can a lambda take what's next as its argument?
-   imp-more? nt .i c0 rt .t
-   imp-peek du lb 03 an c1 eq .i c4 dv imp-ndy lt nt rt .t   # a monad can, a dyad not
+:imp-va                               # (x-a) how many arguments function x takes; -1 if x isn't one
+   du imp-ptr? nt .i imp-parity rt .t
+   du ri lb 04 eq ov ri lb 05 eq or .i lb 0C ad ri rt .t
    zp n1 rt
 
-:imp-monad                            # (tc-tx) primitive c in a noun's place
-   c4 dv du imp-ndy lt .i li `imp-e-dyad imp-fail imp-putp c0 rt .t
-   dc cl >imp-noun cd                 # (txi) a monad: its argument first
-   ov c0 eq .i zp rt .t
-   imp-op do sw imp-drop rt
+:imp-kind                             # (c-k) token c's part of speech: -2 a set-word, -1 a noun,
+   du imp-ptr? nt .i imp-parity rt .t # or else a verb, and k is how many arguments it takes
+   du ri c0 eq .i zp n1 rt .t
+   du ri lb 03 eq .i zp c0 c2 sb rt .t
+   du ri lb 04 eq .i lb 0C ad ri du c0 eq .i zp n1 .t rt .t   # {1 + 2} is a noun
+   imp-find du n1 eq .i rt .t         # a name: a verb if it holds a function now
+   c1 ad @imp-env sw imp-it ri imp-va rt
 
-:imp-notdy                            # (c-) c is where a dyad should be, but isn't one
-   du imp-ptr? .i du ri lb 02 eq .i
-      du imp-find n1 eq .i li `imp-e-undef .e li `imp-e-mon .t
-      imp-fail imp-putw rt .t .t
-   zp li `imp-e-nd imp-fail rt
+:imp-done? @I @L lt nt rt             # (-?) is the clause used up?
+:imp-peek @T @I imp-it ri imp-res rt  # (-c) the next token, staying put
+:imp-next imp-peek c1 +I zp rt        # (-c) the next token
+:imp-pk? imp-done? .i zp c0 rt .t imp-peek imp-kind eq rt   # (k-?) is a token of kind k next?
 
-:imp-rhs                              # (t-ty) a dyad's right argument: the noun after it,
-   imp-sep? .i cl >imp-clause rt .t   # or, right after a , the clause after that (as TS)
-   cl >imp-noun rt
+:imp-afree                            # (n-) free tree n; its leaves stay
+   du imp-ptr? nt .i zp rt .t
+   du ri lb 06 lt .i zp rt .t
+   du imp-n du .i .f du cd du dc c1 sb imp-it ri imp-afree .n .e zp .t
+   mm-free rt
 
-:imp-dyadl                            # (xtw-zt) x w y with w a named lambda: w's x and y, as in TS
-   dc cd du dc imp-find c1 ad @imp-env sw imp-it ri imp-dcopy   # (xtl|w) a copy of it
-   du c0 eq .i zp cd zp rt .t
-   du lb 0C ad ri du c2 eq nt .i      # (xtln) only arity 2 takes two arguments
-      sw imp-drop li `imp-e-ifn imp-fail imp-putn li `imp-e-got2 imp-puts cd zp rt .t
-   zp sw imp-rhs                      # (xlty)
-   du c0 eq .i zp sw imp-drop cd zp rt .t
-   sw dc dc sw cd c0 cl >imp-run cd cd zp rt
+:imp-add                              # (ax-a) put x at the end of tree node a; on failure both
+   sw imp-room @E .i imp-afree imp-afree c0 rt .t   # are freed and a is 0
+   sw imp-put rt
 
-:imp-dyad                             # (xt-zt) apply the dyad at @I to x and the noun after it
-   imp-next
-   du imp-lam? .i imp-dyadl rt .t     # a named lambda: a dyad too
-   du lb 03 an c1 eq nt .i imp-notdy rt .t
-   c4 dv du imp-ndy lt nt .i li `imp-e-mon imp-fail imp-putp rt .t
-   dc imp-rhs                         # (xty|i)
-   du c0 eq .i zp cd zp rt .t
-   sw cd sw dc                        # (xyi|t)
-   imp-op do sw imp-drop sw imp-drop cd rt
+:imp-mk1                              # (tx-a) a type t tree node that holds x; on failure x
+   sw lb 03 imp-new                   # is freed and a is 0
+   du c0 eq .i zp imp-afree c0 rt .t
+   c0 ov imp-d0 wi
+   sw imp-add rt
 
-:imp-dyads                            # (xt-xt) apply the dyads up to a , or the end
-   .w imp-more? .d imp-dyad .o rt
+:imp-postfix                          # (n-n) noun n and the monads after it: 2 ! is ![2]
+   .w c1 imp-pk? .d
+      imp-next lb 07 sw imp-mk1       # (na)
+      du c0 eq .i zp imp-afree c0 rt .t
+      sw imp-add du c0 eq .i rt .t
+      .w n1 imp-pk? .d                # nouns after it are more arguments: too many (as TS)
+         imp-next imp-add du c0 eq .i rt .t .o
+   .o c0 !B rt
 
-:imp-arg                              # (t-xt) the next noun, as an argument (0 once E is set)
-   @E .i c0 sw rt .t
-   cl >imp-noun sw rt
+:imp-exprf                            # (n-n) term n and the dyads after it
+   c2 imp-pk? nt .i rt .t
+   lb 06 sw imp-mk1 du c0 eq .i rt .t
+   .w c2 imp-pk? .d
+      imp-next imp-add du c0 eq .i rt .t
+      imp-done? .i rt .t              # 2 + is +[2]
+      cl >imp-term du c0 eq .i zp imp-afree c0 rt .t
+      imp-add du c0 eq .i rt .t
+   .o rt
 
-:imp-argc                             # (t-xt) the next clause, as an argument (0 once E is set)
-   @E .i c0 sw rt .t
-   cl >imp-clause sw rt
+:imp-expr                             # (-n) one statement: a term and the dyads after it
+   cl >imp-term du c0 eq .i rt .t imp-exprf rt
 
-:imp-arg-sep                          # (t-xt) a , then the next clause, as an argument
-   @E .i c0 sw rt .t
-   imp-sep? nt .i li `imp-e-arg imp-fail c0 sw rt .t
-   imp-argc rt
+:imp-setn                             # (c-n) set-word c and all that is on its right
+   imp-done? .i li `imp-e-set1 imp-fail imp-putw li `imp-e-set2 imp-puts c0 rt .t
+   @T @I imp-it ri du imp-ptr? .i du ri lb 04 eq .e c0 .t
+   .i c1 +I zp imp-postfix du .i imp-exprf .t   # f: {x + 1} stores the lambda: a noun here
+   .e zp imp-expr .t                  # (cr)
+   du c0 eq .i sw zp rt .t
+   sw lb 08 sw imp-mk1
+   du c0 eq .i zp imp-afree c0 rt .t
+   sw imp-add c0 !B rt
+
+:imp-starts?                          # (f-?) can the next token start an argument? a dyad
+   imp-done? .i zp c0 rt .t           # can only if no argument came before it (f)
+   imp-peek imp-kind c2 eq nt .i zp n1 .t rt
+
+:imp-verb                             # (ca-n) verb c and its a arguments, one term each
+   dc du lb 07 sw imp-mk1             # (cn|a)
+   du c0 eq .i sw zp cd zp rt .t
+   .w du imp-n c1 sb cd du dc lt .i du imp-n c1 eq imp-starts? .e c0 .t .d
+      cl >imp-term du c0 eq .i zp imp-afree zp cd zp c0 rt .t
+      imp-add du c0 eq .i sw zp cd zp rt .t
+   .o
+   du imp-n c1 eq cd du dc c0 eq nt an .i   # no arguments: the verb itself, a value
+      mm-free cd zp du lb 0A eq nt !B rt .t
+   sw zp cd c1 eq ov imp-n c2 eq an @B an   # a monad whose argument is a bare verb: rev !
+   .i imp-afree li `imp-e-comp imp-fail c0 rt .t
+   c0 !B rt
+
+:imp-term                             # (-n) a noun with its monads, a set-word with its
+   @H .i c0 !H lb 0A @C imp-va        # expression, or a verb with its arguments; 0 on failure.
+   .e imp-done? .i li `imp-e-arg imp-fail c0 rt .t   # first comes the value a , carried
+      imp-next du imp-kind .t         # (ck)
+   du n1 eq .i zp imp-postfix rt .t
+   du c0 c2 sb eq .i zp imp-setn rt .t
+   imp-verb rt
+
+#-- evaluation ------------------------------------------------
+# a function value (type 5) is a function with its first arguments:
+# the items are the function (a primitive's cell, a lambda, or another
+# function value) and those arguments; d1 is how many more it takes.
+# + alone is such a value with no arguments. a call builds the same
+# array, a frame, and imp-apply runs it or gives it back as a value.
+
+:imp-fnv                              # (c-v) primitive c as a value
+   lb 05 c1 imp-new du c0 eq .i sw zp rt .t
+   ov ov c0 imp-it wi
+   sw imp-parity ov lb 0C ad wi rt
 
 :imp-bindv                            # (vs-) bind counted name s to argument v, if it was passed
    ov .i imp-setc rt .t zp zp rt
@@ -603,97 +688,188 @@
       cd imp-drop cd imp-drop cd imp-drop
       imp-drop imp-drop imp-drop imp-drop c0 rt .t
    li `imp-s-z imp-bindv li `imp-s-y imp-bindv li `imp-s-x imp-bindv   # (l)
-   @E .i c0 .e @I dc c0 !I cl >imp-expr cd !I .t   # (lx)
+   @E .i c0 .e du cl >imp-runl        # (lx)
+      du c0 eq @E nt an .i li `imp-e-nil imp-fail .t .t
    sw imp-drop                        # put x y z back, even after an error (a bind
                                       # that failed included): this can't fail
    cd li `imp-s-z imp-restore cd li `imp-s-y imp-restore cd li `imp-s-x imp-restore rt
 
-:imp-call                             # (tl-tx) call lambda l on the args after it; frees l
-   du lb 0C ad ri dc sw               # (lt|n) n: l's arity
-   cd du dc du c0 eq .i zp c0 sw .e   # (lxt|n) x: for arity 1 the next noun,
-      c1 eq .i imp-arg .e imp-argc .t .t   # for 2 or 3 a clause, as in TS
-   cd du dc c2 lt .i c0 sw .e imp-arg-sep .t      # (lxyt|n) y after a , if n > 1
-   cd lb 03 lt .i c0 sw .e imp-arg-sep .t         # (lxyzt) z after another , if n > 2
-   dc imp-run cd sw rt
+:imp-opt                              # (Fi-x) item i of frame F, or 0 if it has none
+   du dc ov imp-n lt .i cd imp-it ri rt .t zp cd zp c0 rt
 
-:imp-lam0?                            # (x-?) is x a lambda of arity 0?
-   du imp-ptr? nt .i zp c0 rt .t
-   du ri lb 04 eq nt .i zp c0 rt .t
-   lb 0C ad ri c0 eq rt
+:imp-pcall                            # (Fh-v) primitive h with its arguments
+   ov dc du imp-parity c2 eq .i
+      dc du c1 imp-it ri sw c2 imp-it ri cd   # (xyh|F)
+      c4 dv imp-op do sw zp sw zp
+   .e dc c1 imp-it ri cd c4 dv imp-op do sw zp .t
+   cd imp-drop rt                     # F goes, and the arguments with it
 
-:imp-val                              # (tv-tx) v, or if v is a lambda and args follow, its result
-   du imp-ptr? nt .i rt .t
-   du ri lb 04 eq nt .i rt .t
-   du lb 0C ad ri c0 eq .i rt .t      # arity 0: only a name runs it
-   sw imp-args? dc sw cd nt .i rt .t  # nothing to take: the lambda itself
-   imp-call rt
+:imp-lcall                            # (F-v) a lambda with its arguments
+   dc cd du dc c0 imp-it ri
+   cd du dc c1 imp-opt cd du dc c2 imp-opt cd du dc lb 03 imp-opt
+   cd mm-free imp-run rt
 
-:imp-word                             # (tw-tx) the value of name w
+:imp-fcall                            # (F-v) a function value gets the rest of its arguments
+   du c0 imp-it ri ov imp-n c1 sb imp-roomk   # (Fh) h may move
+   ov c0 imp-it ov sw wi
+   @E .i zp imp-drop c0 rt .t
+   !Y !X c1 !Z
+   .w @Z @X imp-n lt .d @Y @X @Z imp-it ri imp-put !Y c1 +Z zp .o
+   @X mm-free @Y cl >imp-apply rt
+
+:imp-valence                          # (Fan-0) more arguments than the function takes
+   dc dc li `imp-e-val1 imp-fail
+   @W du lb 03 an c1 eq nt .i         # the verb's name, or else the function
+      du imp-ptr? .i du ri c2 eq .e c0 .t
+      nt .i zp du c0 imp-it ri .t .t
+   imp-showt
+   li `imp-e-val2 imp-puts cd imp-putn li `imp-e-val3 imp-puts cd imp-putn
+   imp-drop c0 rt
+
+:imp-partial                          # (Fan-v) fewer: F is a function that takes the other a-n
+   du c0 eq .i zp zp du c0 imp-it ri sw mm-free rt .t
+   sb ov lb 0C ad wi
+   du c0 imp-it ri                    # (Fh)
+   du imp-ptr? .i du ri lb 05 eq .i du imp-n c1 eq .i   # h is + as a value: +[1], as in TS
+      du c0 imp-it ri dc mm-free cd ov c0 imp-it wi rt .t .t .t
+   zp rt
+
+:imp-apply                            # (F-v) apply frame F's function to its arguments; takes F.
+   du c0 imp-it ri imp-va             # @W: the verb's token, to name it in an error
+   du n1 eq .i zp li `imp-e-nfn imp-fail du c0 imp-it ri imp-showx imp-drop c0 rt .t
+   ov imp-n c1 sb                     # (Fan)
+   ov ov lt .i imp-valence rt .t
+   ov ov eq nt .i imp-partial rt .t
+   zp zp du c0 imp-it ri              # (Fh)
+   du imp-ptr? nt .i imp-pcall rt .t
+   ri lb 04 eq .i imp-lcall rt .t
+   imp-fcall rt
+
+:imp-ref                              # (w-v) the value of name w
    du imp-find du n1 eq .i zp li `imp-e-undef imp-fail imp-putw c0 rt .t
-   sw zp c1 ad @imp-env sw imp-it ri imp-dcopy
-   du imp-lam0? .i imp-call rt .t     # k: {1 + 2} runs when k is named, as in TS
-   imp-val rt
+   sw zp c1 ad @imp-env sw imp-it ri imp-dcopy rt
 
-:imp-assign                           # (ts-tx) name: clause -- the clause's value, assigned
-   dc cl >imp-clause                  # (tx|s)
-   du c0 eq .i cd zp rt .t
-   du imp-dcopy du c0 eq .i zp imp-drop c0 cd zp rt .t   # (txy)
-   cd imp-copy du c0 eq .i zp imp-drop rt .t   # (txyw)
+:imp-ev                               # (n-v) run tree n; v is 0 on failure
+   @E .i zp c0 rt .t
+   du lb 0A eq .i zp @C c0 !C rt .t
+   du imp-ptr? nt .i imp-fnv rt .t
+   du ri c0 eq .i imp-copy rt .t
+   du ri c2 eq .i imp-ref rt .t
+   du ri lb 06 eq .i cl >imp-chain rt .t
+   du ri lb 07 eq .i cl >imp-call rt .t
+   du ri lb 08 eq .i cl >imp-evset rt .t
+   imp-dcopy rt                       # a lambda
+
+:imp-evfn                             # (n-f) the function at n; a primitive stays a cell
+   du lb 03 an c1 eq .i rt .t imp-ev rt
+
+:imp-evset                            # (n-v) name: expression -- the value, assigned
+   du c1 imp-it ri imp-ev             # (nv)
+   du c0 eq .i sw zp rt .t
+   du imp-dcopy du c0 eq .i zp imp-drop zp c0 rt .t
+   dc sw c0 imp-it ri imp-copy        # (vw|y)
+   du c0 eq .i zp imp-drop cd imp-drop c0 rt .t
    lb 02 ov wi                        # w is a name: the env's keys all are
-   sw imp-set rt
+   cd imp-set rt
 
-:imp-noun                             # (t-tx) evaluate the noun at @I; x is 0 on failure
-   imp-done? .i li `imp-e-arg imp-fail c0 rt .t
-   imp-next
-   du c2 eq .i zp li `imp-e-arg imp-fail c0 rt .t
-   du lb 03 an .i imp-monad rt .t
-   du ri c0 eq .i imp-copy rt .t      # ints
-   du ri lb 02 eq .i imp-word rt .t
-   du ri lb 03 eq .i imp-assign rt .t
-   imp-dcopy imp-val rt               # a lambda
+:imp-call                             # (n-v) a verb and its arguments. the function is looked
+   lb 05 ov imp-n imp-new du c0 eq .i sw zp rt .t   # up first; the last argument runs first
+   du imp-clear
+   ov c0 imp-it ri imp-evfn ov c0 imp-it wi
+   ov imp-n c1 sb du .i .f
+      ov cd du dc imp-it ri imp-ev
+      ov cd du dc imp-it wi .n
+   .e zp .t
+   sw c0 imp-it ri !W
+   @E .i imp-drop c0 rt .t
+   imp-apply rt
 
-:imp-clause                           # (t-tx) a noun and its dyads, up to a , or the end
-   imp-noun sw imp-dyads sw rt
+:imp-chain                            # (n-v) t d t d t, from the right: 2 + 3 * 5 is 2 + (3 * 5)
+   du imp-n c2 dv lb 05 sw imp-new    # (nG) G: a frame for each dyad
+   du c0 eq .i sw zp rt .t
+   du imp-clear !Y !X                 # the functions are looked up first, as in imp-call
+   @Y imp-n .f
+      lb 05 lb 03 imp-new du .i
+         du imp-clear
+         du @Y cd du dc c1 sb imp-it wi
+         @X cd du dc c2 ml c1 sb imp-it ri imp-evfn
+         sw c0 imp-it wi
+      .e zp .t .n
+   @X @Y
+   @E .i imp-drop zp c0 rt .t
+   ov imp-n c1 an .i ov du imp-n c1 sb imp-it ri imp-ev .e c0 .t   # (nGv) the last term
+   ov imp-n .f                        # each dyad, from the right, with v on its right
+      ov cd du dc c1 sb imp-it du ri sw c0 sw wi   # (nGvF) its frame, out of G
+      sw du .i ov c2 imp-it wi .e zp c2 ov imp-d0 wi .t   # 2 + has nothing there: +[2]
+      @E .i imp-drop c0 .e
+         dc ov cd sw cd du dc c2 ml c2 sb imp-it ri imp-ev   # (nGFx) the term on its left
+         ov c1 imp-it wi
+         @E .i imp-drop c0 .e
+            dc ov cd sw cd du dc c2 ml c1 sb imp-it ri !W
+            imp-apply .t .t
+   .n
+   sw imp-drop sw zp rt
 
-:imp-thenl                            # (xt-xt) after a ,: the named lambda next is a verb on x
-   imp-next dc                        # (xt|w)
-   cd du dc imp-find c1 ad @imp-env sw imp-it ri imp-dcopy   # (xtl|w) a copy of it
-   du c0 eq .i zp sw imp-drop c0 sw cd zp rt .t
-   du lb 0C ad ri du c1 eq .i zp      # arity 1: x, and nothing more in the clause
-      sw imp-more? .i dc imp-drop imp-drop cd c0 sw
-         li `imp-e-cv1 imp-fail cd imp-putw li `imp-e-cv1b imp-puts rt .t
-      dc sw c0 c0 imp-run cd cd zp rt .t
-   du c2 eq .i zp                     # arity 2: x, and the rest of the clause as y
-      sw imp-clause du c0 eq .i zp dc imp-drop imp-drop cd c0 sw cd zp rt .t
-      sw dc dc sw cd c0 imp-run cd cd zp rt .t
-   dc imp-drop sw imp-drop c0 sw      # arity 0 or 3: (0t|wn)
-   li `imp-e-cvn imp-fail cd imp-putn cd zp rt
+#-- statements ------------------------------------------------
+# ; and | end a statement. a , ends a clause: the clause on its left
+# runs first, and its value (@C, with @H set until it's parsed) is the
+# first item of the clause on its right. each statement is parsed
+# after the one before it ran, so it sees the words that one defined.
 
-:imp-then                             # (xt-xt) after a ,: a verb takes x first; a noun starts over
-   imp-done? .i rt .t                 # a trailing , : x stands
-   imp-peek imp-lam? .i imp-thenl rt .t   # a lambda is a verb, as in TS
-   imp-peek du lb 03 an c1 eq nt .i   # a noun: a new value
-      zp sw imp-drop imp-clause sw rt .t
-   imp-next zp c4 dv                  # (xti)
-   du imp-ndy lt .i                   # a dyad: x, and the rest of the clause
-      dc imp-clause du c0 eq .i zp cd zp sw imp-drop c0 sw rt .t
-      sw cd sw dc imp-op do sw imp-drop sw imp-drop cd rt .t
-   sw imp-more? .i                    # a monad: x, and nothing more in the clause
-      dc sw imp-drop li `imp-e-cv1 imp-fail imp-putp li `imp-e-cv1b imp-puts c0 cd rt .t
-   dc imp-op do sw imp-drop cd rt
+:imp-send                             # (s-e) the next ; or | from token s on, or the end
+   .w du @T imp-n lt .i @T ov imp-it ri imp-semi? nt .e c0 .t .d c1 ad .o rt
 
-:imp-expr                             # (t-tx) clauses joined by ,
-   imp-clause sw                      # (xt)
-   .w imp-sep? @E nt an .d imp-then .o
-   sw rt
+:imp-cend                             # (e-) @L: the next , from token @I on, or e
+   @I !L
+   .w du @L sw lt .i @T @L imp-it ri c2 eq nt .e c0 .t .d c1 +L zp .o
+   zp rt
+
+:imp-commas                           # (se-) a , in tokens s..e-1 with nothing on one side: an error
+   ov @T sw imp-it ri c2 eq .i zp zp li `imp-e-cml imp-fail rt .t
+   sw                                 # (ej)
+   .w ov ov sw lt .d
+      @T ov imp-it ri c2 eq .i
+         ov ov c1 ad eq .i zp zp li `imp-e-cmr imp-fail rt .t
+         @T ov c1 ad imp-it ri c2 eq .i zp zp li `imp-e-cmr imp-fail rt .t
+      .t c1 ad .o
+   zp zp rt
+
+:imp-stmts                            # (re-r) run the clauses in tokens @I..e-1; r: the last value
+   dc
+   .w n1 .d
+      cd du dc imp-cend
+      .w @I @L lt @H or @E nt an .d
+         imp-expr du .i
+            du imp-ev sw imp-afree    # (rv)
+            du .i
+               @L cd du dc lt @I @L lt nt an   # the clause ends here, before a ,
+               .i !C .e sw imp-drop .t
+            .e zp .t
+         .e zp .t
+      .o
+      @L cd du dc lt nt @E or .i cd zp rt .t
+      @L c1 ad !I @C c0 eq nt !H
+   .o
+
+:imp-runl                             # (t-v) run token list t; v: the last statement's value,
+   @T dc @I dc @L dc @C dc @H dc      # 0 if there is none, or on failure
+   !T c0 !C c0 !H
+   c0 c0                              # (rs)
+   .w du @T imp-n lt @E nt an .d
+      du imp-send sw ov               # (rese)
+      ov ov eq .i zp zp .e
+         ov ov imp-commas @E .i zp zp .e
+            sw !I dc sw cd imp-stmts sw .t .t
+      c1 ad .o
+   zp @E .i imp-drop @C imp-drop c0 .t
+   cd !H cd !C cd !L cd !I cd !T rt
 
 :imp-reset                            # (-) forget everything
    mm-init lb 01 c0 imp-new !imp-env rt
 
 :imp-eval                             # (a-) evaluate the line at a, print its value
-   c0 !E c0 !I
+   c0 !E
    imp-load du c0 eq .i zp rt .t      # (t)
    @E .i imp-drop rt .t               # it didn't lex
-   du imp-n c0 eq .i imp-drop rt .t   # a blank line is nil: it prints nothing
-   imp-expr sw
+   du imp-runl sw                     # (xt) a blank line is nil: it prints nothing
    imp-drop @E nt .i du imp-show .t imp-drop rt

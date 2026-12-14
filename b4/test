@@ -171,7 +171,7 @@ check reset-order "$(printf '2\nReady.\n4')" "$(printf '1 + 1\n/reset\n2 + 2\n' 
 long=$(awk 'BEGIN { for (i = 0; i < 9000; i++) printf "1 + "; print "1" }')
 check too-long "$(printf '3\nError: line longer than 4095 bytes\n7')" \
   "$(printf '1 + 2\n%s\n3 + 4\n' "$long" | imp b4/imp-b4 -q)"
-check -e-args "$(printf '3\n9')" "$(imp b4/imp-b4 -e '1 + 2' -e '' -e '1 + 2 * 3')"
+check -e-args "$(printf '3\n7')" "$(imp b4/imp-b4 -e '1 + 2' -e '' -e '1 + 2 * 3')"
 # the raw b4i hook is off unless IMP_B4_RAW=1: "/b4 1 2" is just implish
 check raw-off "Error: undefined word: /b4" \
   "$(printf '/b4 1 2\n' | imp env -u IMP_B4_RAW b4/imp-b4 -q)"
