@@ -32,6 +32,8 @@ reads =!10= as a =!msg2= symbol, so =1 + !10= is an error there.
 The interactions on implish.org's demo page (=web/index.html=), one
 test each, as written there, comments and all. Expected output from TS.
 A test that needs an earlier line (=x=, =f=, =g=) repeats it first.
+One demo line is not here: =rev (1 2 3 + 10 20 30)= needs a =( )=
+group, which b4 does not have (see =b4.syntax= in the b4-only suite).
 
 * TEST demo.0 : the first target
 #+begin_src
@@ -65,16 +67,16 @@ A test that needs an earlier line (=x=, =f=, =g=) repeats it first.
 5 4 3
 #+end_src
 
-* TEST demo.5 : a monad takes the noun after it
+* TEST demo.5 : a monad takes one term, a dyad takes the rest
 #+begin_src
-> rev 1 2 3 + 10  .: eager evaluation order :.
-13 12 11
+> rev 1 2 3 + 10 20 30  .: rev takes one term, + takes the rest :.
+13 22 31
 #+end_src
 
-* TEST demo.6 : left to right
+* TEST demo.6 : right to left
 #+begin_src
-> 2 + 3 * 5  .: left-to-right precedence :.
-25
+> 2 + 3 * 5  .: right to left, as in K: 2 + (3 * 5) :.
+17
 #+end_src
 
 * TEST demo.7 : ^ over a range
@@ -83,25 +85,31 @@ A test that needs an earlier line (=x=, =f=, =g=) repeats it first.
 1 2 4 8 16
 #+end_src
 
-* TEST demo.8 : pipe a range through rev
+* TEST demo.8 : the clause left of a , runs first
+#+begin_src
+> 2 + 3, * 5  .: comma: the left clause runs first :.
+25
+#+end_src
+
+* TEST demo.9 : pipe a range through rev
 #+begin_src
 > ! 5, rev  .: pipe a range through rev :.
 4 3 2 1 0
 #+end_src
 
-* TEST demo.9 : compose with ,
+* TEST demo.10 : compose with ,
 #+begin_src
 > ! 10, * 2, + 1  .: compose transformations :.
 1 3 5 7 9 11 13 15 17 19
 #+end_src
 
-* TEST demo.10 : assign a lambda
+* TEST demo.11 : assign a lambda
 #+begin_src
 > f: {x * x}  .: implicit arity-1 :.
 {x * x}
 #+end_src
 
-* TEST demo.11 : call an arity-1 lambda
+* TEST demo.12 : call an arity-1 lambda
 #+begin_src
 > f: {x * x}  .: implicit arity-1 :.
 {x * x}
@@ -109,21 +117,388 @@ A test that needs an earlier line (=x=, =f=, =g=) repeats it first.
 49
 #+end_src
 
-* TEST demo.12 : an arity-2 lambda
+* TEST demo.13 : an arity-2 lambda
 #+begin_src
 > g: {x + y * 2}  .: implicit arity-2 :.
 {x + y * 2}
 #+end_src
 
-* TEST demo.13 : call it with ,
+* TEST demo.14 : call it with ,
 #+begin_src
 > g: {x + y * 2}  .: implicit arity-2 :.
 {x + y * 2}
-> g 3, 5  .: call a dyadic function :.
-16
+> g 3, 5  .: call a dyadic function: 3 + (5 * 2) :.
+13
 #+end_src
 
-* TEST m3.assign : name: assigns the rest of its clause
+* TEST rtl.dyads : a dyad takes the whole expression on its right; no precedence
+#+begin_src
+> 2 + 3 * 5 + 7
+38
+> 2 + 3 * 5
+17
+> 10 - 5 - 2
+7
+> 2 * 3 + 4
+14
+> 1 + 2 + 3 + 4 + 5
+15
+> 1 + 2 * ! 3
+1 3 5
+> 1 -
+-[1]
+> 1 + 2 -
+Error: expected number or vector, got: JSF
+#+end_src
+
+Rule 1 of =docs/evaluator.md=. =2 + 3 * 5 + 7= is =2 + (3 * (5 + 7))=.
+A dyad with nothing on its right gives a partial application
+(=1 -= is =-[1]=); a dyad on its left then gets a function, not a number.
+
+* TEST rtl.monad : a prefix verb takes one term, not the rest of the line
+#+begin_src
+> a: 1 + ! 3
+1 2 3
+> rev a + 10 * a
+13 22 31
+> rev 1 2 3 + 10 20 30
+13 22 31
+> ! 3 + 10
+10 11 12
+> rev rev 1 2 3 + 1
+2 3 4
+> f: {x * 10}
+{x * 10}
+> f 3 + 1
+31
+> f f 2 + 1
+201
+> + a 10
+11 12 13
+> - 10 a + 1
+10 9 8
+#+end_src
+
+Rule 2. =rev a + 10 * a= is =(rev a) + (10 * a)=. This is not full K,
+where the monad would take all that is on its right and give =33 22 11=.
+A dyad in prefix position takes two terms: =+ a 10= is =+[a; 10]=.
+
+* TEST rtl.issue-21 : the two lines of issue #21
+#+begin_src
+> a: 1 + ! 3 ; rev a + 10 * a
+13 22 31
+> a: 1 + ! 3 ; rev a , + 10 * a
+13 22 31
+#+end_src
+
+* TEST rtl.postfix : a monad after a term applies to that term
+#+begin_src
+> 3 !
+0 1 2
+> 1 2 3 rev
+3 2 1
+> 1 2 3 4 5 rev + 1
+6 5 4 3 2
+> ! 3 rev
+Error: toArray expects list, vector, or string
+> f: {x * 10}
+{x * 10}
+> 1 2 f
+10 20
+> 1 2 f rev
+20 10
+> 2 ! 10
+Error: [project] !: valence error: expected 1 args, got 2
+> 1 2 f 5
+Error: [project] f: valence error: expected 1 args, got 2
+> 5 {x} 6
+Error: [project] {x}: valence error: expected 1 args, got 2
+#+end_src
+
+Rule 3. Nouns after a postfix monad are more arguments, so the call
+has too many: a valence error.
+
+* TEST rtl.set : a set-word takes everything on its right
+#+begin_src
+> x: 2 + 3 * 4
+14
+> 1 + y: 2 * 3
+7
+> y
+6
+> rev x: 1 + ! 3
+3 2 1
+> x
+1 2 3
+> a: b: 5
+5
+> b
+5
+> f: {x * x} 7
+7
+> f
+{x * x}
+> x + x: 5
+10
+> a:
+Error: SET symbol a has no right-hand side
+> 1 2 x:
+Error: SET symbol x has no right-hand side
+#+end_src
+
+Rule 4. A lambda right after a set-word is a value, so =f: {x * x} 7=
+stores the lambda and then =7= is a statement of its own. In
+=x + x: 5= the right side runs first (rule 7), so the result is 10.
+
+* TEST rtl.comma : the clause left of a , runs first and starts the clause on its right
+#+begin_src
+> 2, + 3 * 5, + 7
+24
+> ! 10, * 2, + 1
+1 3 5 7 9 11 13 15 17 19
+> ! 5, rev
+4 3 2 1 0
+> rev x: 1 + ! 3 , + 10 * x
+13 22 31
+> + 1 2 3, 4 5 6
+5 7 9
+> g: {x * 10 - y}
+{x * 10 - y}
+> g 3, 5
+15
+> 1, 2
+2
+> y: 9  z: ! 3, + 1
+1 2 3
+> y
+9
+> z
+0 1 2
+> f: {x + 1}, 5
+6
+> f: {x + 1}, 5, f
+7
+> 1 + , 2
+3
+> 1 * , 2 + 3
+5
+#+end_src
+
+Rule 5. A noun that a =,= carries is the left argument of the verb
+after it. A verb that still needs arguments gets them from the clause
+on the right: =g 3, 5= is =g[3; 5]=. The =,= carries only the last
+statement on its left.
+
+* TEST rtl.comma-errors : a , with nothing on one side
+#+begin_src
+> , 1
+Error: comma with nothing on its left
+> 1 ,
+Error: comma followed by nothing
+> 1 , , 2
+Error: comma followed by nothing
+> ! 3,
+Error: comma followed by nothing
+> 1 ; , 2
+Error: comma with nothing on its left
+> x: 4 ; x , ; 5
+Error: comma followed by nothing
+> x
+4
+#+end_src
+
+A =,= never reaches across a =;=. The statements before the bad one
+have run already.
+
+* TEST rtl.statements : ; and | end a statement, and so does a term after a term
+#+begin_src
+> 1 ; 2
+2
+> 1 | 2
+2
+> x: 12  y: 34  z: 56
+56
+> x
+12
+> y
+34
+> 1 2 3 4
+1 2 3 4
+> 1 ;; 2
+2
+> ;
+> 1 ;
+1
+> ; 2
+2
+> a: 5 ; a * 2 ; a + 1
+6
+> a: 1 + ! 3 | rev a + 10 * a
+13 22 31
+> f: {a: x + 1; a * 2}
+{a: x + 1 ; a * 2}
+> f 3
+8
+> a
+4
+> t: {x | y}
+{x | y}
+> t 1, 2
+2
+#+end_src
+
+Rule 6. A line with no statement prints nothing. Ints side by side
+are one strand (rule 9), not statements.
+
+* TEST rtl.partial : a verb with too few arguments is a value
+#+begin_src
+> -
+<fn[_; _]>
+> !
+<fn[_]>
+> - 5
+-[5]
+> + 1
++[1]
+> 1 +
++[1]
+> 1 * -
+Error: expected number or vector, got: JSF
+> 1 ! 2
+Error: [project] !: valence error: expected 1 args, got 2
+> p: + 1
++[1]
+> p 5
+6
+> p
++[1]
+> + +
++[<fn[_; _]>]
+> r: rev
+<fn[_]>
+> r 1 2 3
+3 2 1
+> g: {x + y * 2}
+{x + y * 2}
+> g 3
+{x + y * 2}[3]
+> 1 g
+{x + y * 2}[1]
+> h: g 3
+{x + y * 2}[3]
+> h 5
+13
+> h
+{x + y * 2}[3]
+> q: {x + y + z}
+{x + y + z}
+> q 1
+{x + y + z}[1]
+> q 1, 2
+{x + y + z}[1][2]
+> q 1, 2, 3
+6
+> 1 q 2
+{x + y + z}[2]
+> a: 1
+1
+> b: 2
+2
+> q a b
+{x + y + z}[1; 2]
+> + a b
+3
+#+end_src
+
+Rule 2: =+ 1= is =+[1]=, and a verb with no terms at all is the verb
+as a value. A name that holds such a value is a verb again (=p 5=).
+
+* TEST rtl.lambda-values : a lambda as a value, an argument and a result
+#+begin_src
+> f: {x * x}
+{x * x}
+> f
+{x * x}
+> x: f
+{x * x}
+> x 3
+9
+> 1 + {x} 2
+3
+> f + 1
+Error: expected number or vector, got: JSF
+> 1 2 f
+1 4
+> k: {7}
+{7}
+> 1 k 2
+2
+> m: {+ x}
+{+ x}
+> n: m 1
++[1]
+> n 5
+6
+> ap: {x y}
+{x y}
+> ap {x * 2}, 5
+10
+> ap rev, 1 2 3
+Error: undefined word: rev,
+> , rev
+Error: comma with nothing on its left
+#+end_src
+
+=k= (arity 0) is not infix, so =1 k 2= is three statements.
+
+* TEST m3.shadow-juxt : a primitive name bound to a noun, then followed by a noun
+#+begin_src
+> rev: 7
+7
+> f: {rev x}
+{rev x}
+> f 1
+1
+> +: 0
+0
+> 1 + 2
+2
+> g: {x * y}
+{x * y}
+> +: g
+{x * y}
+> +
+{x * y}
+> 2 + 3
+6
+#+end_src
+
+A noun followed by a noun is two statements, and the last one is the
+value: =f 1= is =1=, and =1 + 2= is =2= once =+= is =0=.
+
+* TEST rtl.order : arguments run right to left; statements and clauses left to right
+#+begin_src
+> x + x: 5
+10
+> bump: {n: n + x}
+{n: n + x}
+> n: 0
+0
+> bump 1 - bump 10
+1
+> n: 0
+0
+> bump 1, - bump 10
+-10
+> n: 0 ; bump 1 ; bump 10
+11
+#+end_src
+
+Rule 7. =bump= adds its argument to =n= and gives the new =n=. In
+=bump 1 - bump 10= the right side runs first: 11 - 10. After a =,=
+the left clause has already run: 1 - 11.
+
+* TEST m3.assign : name: assigns all that is on its right in its clause
 #+begin_src
 > x: 1 + 2
 3
@@ -153,12 +528,12 @@ A test that needs an earlier line (=x=, =f=, =g=) repeats it first.
 5
 #+end_src
 
-* TEST m3.sep : =,= feeds the value so far to the next clause
+* TEST m3.sep : =,= hands the value of the left clause to the right clause
 #+begin_src
 > 1, 2
 2
 > ! 3,
-0 1 2
+Error: comma followed by nothing
 > ! 5, * 2
 0 2 4 6 8
 > x, + 1
@@ -167,9 +542,10 @@ Error: undefined word: x,
 Error: undefined word: rev,
 #+end_src
 
-A clause starting with a dyad or a monad takes the value so far as its
-(left) argument; one starting with a noun replaces it. A =,= with no
-space before the next word is part of the symbol, as in the TS lexer.
+A clause that starts with a dyad or a monad takes the value so far as
+its (left) argument. After a noun, a noun is a new statement. A =,= with
+nothing after it is an error. A =,= with no space before it is part of
+the symbol on its left, as in the TS lexer.
 
 * TEST m3.rev-pow : =rev= and =^=
 #+begin_src
@@ -191,7 +567,7 @@ Error: toArray expects list, vector, or string
 2 4 8
 #+end_src
 
-* TEST m3.lambda : lambdas take x (and y after a =,=)
+* TEST m3.lambda : a lambda takes one term for each argument (or the clause after a =,=)
 #+begin_src
 > f: {x * x}
 {x * x}
@@ -208,9 +584,9 @@ Error: toArray expects list, vector, or string
 > f 3 + 1
 10
 > f: {x * x} 7
-49
+7
 > f
-49
+{x * x}
 > h: {y}
 {y}
 > h 1, 2
@@ -225,8 +601,9 @@ Error: toArray expects list, vector, or string
 3
 #+end_src
 
-A named arity-0 lambda runs when it is named; a lambda literal or an
-arity-1 or 2 one with nothing to take is itself.
+A named arity-0 lambda runs when it is named. A lambda literal, or one
+of arity 1 or 2 with nothing to take, is itself. A lambda right after a
+set-word is stored, not called: =f: {x * x} 7= is two statements.
 
 * TEST m3.scope : x y and z assigned in a lambda are local to the call
 #+begin_src
@@ -458,7 +835,7 @@ them); any other name is one global variable.
 0 2 4
 #+end_src
 
-* TEST m3.comma-verbs : after a , a verb takes the value so far first, as in TS
+* TEST m3.comma-verbs : after a , a verb takes the value so far as its first argument
 #+begin_src
 > 1, + 2 * 3
 7
@@ -477,24 +854,30 @@ them); any other name is one global variable.
 > 1, g 2 3
 3 4
 > ! 3, f + 1
-Error: arity-1 verb f after comma cannot have additional arguments
+1 11 21
 > ! 3, rev 1
-Error: arity-1 verb rev after comma cannot have additional arguments
+Error: [project] rev: valence error: expected 1 args, got 2
 > k: {7}
 {7}
 > 1, k
-Error: comma-verb sequencing requires verb of arity 1 or 2, got arity 0
+7
 > h: {x + y + z}
 {x + y + z}
 > 1, h
-Error: comma-verb sequencing requires verb of arity 1 or 2, got arity 3
+{x + y + z}
+> 1, h 2
+{x + y + z}[2]
+> 1, h 2, 3
+{x + y + z}[2][3]
 #+end_src
 
 Names are resolved when they are read, as in TS: once a primitive's
 name (=+ - * ^ rev=) is bound, it means that variable, also in lambdas
-defined before. After a =,= a verb, a primitive or a named lambda,
-takes the value so far as its first argument: one of arity 2 takes the
-rest of the clause as its second, and one of arity 1 must end the clause.
+defined before. After a =,= that carries a noun, a dyad (a primitive or
+a named lambda) takes it as its left argument and all the rest as its
+right one. A monad takes it as its argument, and then dyads can follow
+(=! 3, f + 1=); a noun after the monad is one argument too many. A verb
+of arity 0 or 3 is not infix: =1, k= is two statements.
 
 * TEST m3.infix-lambda : a named arity-2 lambda is a dyad: x on its left, y on its right
 #+begin_src
@@ -503,33 +886,33 @@ rest of the clause as its second, and one of arity 1 must end the clause.
 > 1 g 2
 8
 > 1 g 2 g 3
-77
+-4
 > 1 g 2 + 3
-11
+5
 > 1 + 2 g 3
-27
+15
 > 1 g ! 3
 10 9 8
 > 1 2 g 3
-7 17
+7 14
 > 1 g rev 1 2
 8 9
 > x: 4
 4
 > 2 g x
-16
+12
 > 2 g x: 3
-17
+14
 > x
 3
 > f: {x + 1}
 {x + 1}
 > f 1 g 2
-18
-> 2 g f 3
 16
+> 2 g f 3
+12
 > 1 f 2
-Error: IFN arity mismatch: expected 1, got 2
+Error: [project] f: valence error: expected 1 args, got 2
 > 1 g , 2
 8
 > 1 * , 2 + 3
@@ -553,22 +936,22 @@ Error: IFN arity mismatch: expected 1, got 2
 > -: {x * 100 + y}
 {x * 100 + y}
 > p 5
-501
+505
 > 5 - 1
-501
+505
 > 5 - 1 - 2
-50102
+1010
 > 1 2 - 3
-103 203
+103 206
 > ! 3, - 1
-1 101 201
+0 101 202
 > *: {x + 1}
 {x + 1}
 > 2 * 3
-Error: IFN arity mismatch: expected 1, got 2
+Error: [project] *: valence error: expected 1 args, got 2
 #+end_src
 
-* TEST m3.call-args : a call to a lambda of arity 2 or 3 takes clauses, one of arity 1 a noun
+* TEST m3.call-args : a prefix lambda takes one term for each argument; a , gives the rest
 #+begin_src
 > g: {x * 10 - y}
 {x * 10 - y}
@@ -577,19 +960,19 @@ Error: IFN arity mismatch: expected 1, got 2
 > f: {x + 1}
 {x + 1}
 > g 1, 2 + 3
-5
+11
 > g 1 + 1, 2
-18
+Error: expected number or vector, got: JSF
 > g 1, 2 g 3
--7
+56
 > h 1, 2 * 10, 3
-24
+Error: expected number or vector, got: JSF
 > h 1, 2, 3 * 10
-33
+60
 > 1, g 2 g 3
--7
+-4
 > ! 3, g 1
--1 9 19
+0 9 18
 > f 3 + 1
 5
 > f 3, + 1
@@ -597,11 +980,12 @@ Error: IFN arity mismatch: expected 1, got 2
 #+end_src
 
 A named lambda of arity 2 is a dyad, like a primitive one, whether its
-name is a primitive's or not: =1 g 2= is =g= with =x= 1 and =y= 2, left
-to right in a chain. A dyad's right argument is the noun after it, or,
-if a =,= comes right after the dyad, the clause after that. A call to a
-lambda of arity 2 or 3 takes each argument as a clause; arity 1 takes a
-noun (=f 3 + 1= is =(f 3) + 1=). All as in TS.
+name is a primitive's or not: =1 g 2= is =g= with =x= 1 and =y= 2, and
+in a chain the right one runs first. A dyad's right argument is all
+that is on its right. In prefix position a lambda takes one term for
+each argument (=f 3 + 1= is =(f 3) + 1=), and with fewer terms it gives
+a partial application, which a =,= can complete: =g 1, 2 + 3= is
+=g[1; 2 + 3]=. All as in TS.
 
 * TEST m3.show : a lambda shows as its tokens
 #+begin_src
@@ -632,7 +1016,7 @@ TS shows adjacent ints inside a lambda with commas.
 > ! 0
 
 > 1 + 2 * ! 3
-0 3 6
+1 3 5
 #+end_src
 
 An empty array prints as an empty line.
@@ -651,7 +1035,7 @@ An empty array prints as an empty line.
 0 1 4
 #+end_src
 
-=! 10 + 1= is =(! 10) + 1=, not =! 11=: dyads still go left to right.
+=! 10 + 1= is =(! 10) + 1=, not =! 11=: a monad takes one term.
 
 * TEST m2.strand : juxtaposed ints are one array
 #+begin_src
@@ -768,19 +1152,19 @@ A =-= directly before a digit is part of the number.
 83810205
 #+end_src
 
-* TEST m1.left-to-right : dyads apply left to right, no precedence
+* TEST m1.right-to-left : dyads apply right to left, no precedence
 #+begin_src
 > 1 + 2 * 3
-9
-> 2 * 3 + 1
 7
+> 2 * 3 + 1
+8
 > 10 - 3 - 2
-5
+9
 > 1 + 2 + 3 + 4 + 5
 15
 #+end_src
 
-Implish has no operator precedence: =1 + 2 * 3= is =(1 + 2) * 3=.
+Implish has no operator precedence: =2 * 3 + 1= is =2 * (3 + 1)=.
 
 * TEST m1.whitespace : spaces and tabs separate tokens
 #+begin_src

@@ -1,6 +1,6 @@
 #!/bin/sh
 # imp-b4 : run implish on the b4 virtual machine.
-#   b4/imp-b4 -e '1 + 2 * 3'     prints 9
+#   b4/imp-b4 -e '1 + 2 * 3'     prints 7
 #   b4/imp-b4                    line repl on stdin
 # B4I=path/to/b4i picks the vm (any b4i with -a, e.g. imp/pas/b4i).
 # Otherwise the Rust b4i is built from B4 (default ~/ver/b4) into

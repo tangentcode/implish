@@ -5,33 +5,55 @@
 
 Behavior of the b4 implementation that the TypeScript one doesn't share
 (yet): errors for what the TypeScript version does but b4 can't yet
-(projections, syntax outside the milestone 2 subset), memory limits,
-and 32-bit wraparound. Run with =b4/test=. See [[file:../docs/b4.org][docs/b4.org]].
+(verb composition, nil, syntax outside the milestone 2 subset), memory
+limits, and 32-bit wraparound. Run with =b4/test=. See [[file:../docs/b4.org][docs/b4.org]].
 
-* TEST b4.projection : a primitive without its arguments is an error
+* TEST b4.compose : a monad whose argument is a bare verb is an error
 #+begin_src
-> -
-Error: no left argument for -
-> - 5
-Error: no left argument for -
-> + 1
-Error: no left argument for +
-> 1 +
-Error: missing argument
-> 1 + 
-Error: missing argument
-> 1 * -
-Error: no left argument for -
-> !
-Error: missing argument
-> 1 ! 2
-Error: not a dyad: !
+> rev !
+Error: b4 has no verb composition
+> rev rev
+Error: b4 has no verb composition
+> rev {x}
+Error: b4 has no verb composition
+> f: {x * 10}
+{x * 10}
+> f rev
+Error: b4 has no verb composition
+> r: rev !
+Error: b4 has no verb composition
+> r
+Error: undefined word: r
+> f: {x * 10}, rev
+Error: b4 has no verb composition
+> rev rev 1 2 3
+1 2 3
 #+end_src
 
-The TypeScript version makes projections here (=-[5]=, =+[1]=, =![]=)
-or reports a valence error. Each error path in =imp.b4a= has a case in
-this file, and =b4/test= fails if any of them leaves values on the vm's
-data stack or memory allocated.
+The TypeScript version makes a composition here (=rev != is a monad
+that runs =!= and then =rev=). b4 has partial applications (=+[1]=, in
+the shared suite) but no composition. Each error path in =imp.b4a= has
+a case in this file or in the shared suite, and =b4/test= fails if any
+of them leaves values on the vm's data stack or memory allocated.
+
+* TEST b4.nil : a lambda with no statement has no value
+#+begin_src
+> k: {}
+{}
+> k
+Error: b4 has no nil: empty function
+> 1 + k
+Error: b4 has no nil: empty function
+> c: { .: only a comment :. }
+{}
+> c
+Error: b4 has no nil: empty function
+> 7
+7
+#+end_src
+
+In TS the call gives nil, which prints nothing. b4 has no nil, so the
+call is an error. A line with no statement prints nothing on both.
 
 * TEST b4.iota-atom : =!= takes one int
 #+begin_src
@@ -55,11 +77,22 @@ Error: undefined word: !10
 Error: undefined word: .5
 > :x
 Error: undefined word: :x
+> [1 + 2]
+Error: unsupported syntax at: [
+> rev (1 2 3 + 10 20 30)  .: group to reverse the sum :.
+Error: unsupported syntax at: (
+> 1 .| 2
+Error: undefined word: .|
+> .|
+Error: undefined word: .|
 #+end_src
 
-=!10= is a =!msg2= symbol in the TypeScript lexer too, where
-=1 + !10= fails with =invalid word class: M=; write =! 10=. =,x= is
-an unquote, =:x= a get-word: neither is in the subset.
+=!10= is a =!msg2= symbol in the TypeScript lexer too (TS shows it as
+=!10=); write =! 10= for iota. =,x= is an unquote, =:x= a get-word, and
+=.|= a message symbol in TS: none is in the subset, and =.|= is not an
+operator on either side. =[ ]= blocks (data, never run) and =( )= groups
+are not in the subset yet; the =rev (...)= line is the one line of the
+home page's demo that b4 can't run.
 
 * TEST b4.delims : an open comment or lambda is an error, not a wait
 #+begin_src
@@ -76,50 +109,6 @@ Error: unexpected }
 The TS repl reads more lines until the delimiters close; the b4
 driver takes one line at a time.
 
-* TEST b4.lambda : where TS makes a projection
-#+begin_src
-> f: {x * x}
-{x * x}
-> f
-{x * x}
-> x: f
-{x * x}
-> g: {x + y * 2}
-{x + y * 2}
-> g 3
-Error: missing argument
-> 1 + {x} 2
-3
-> f + 1
-Error: expected number or vector
-> rev f
-Error: toArray expects list, vector, or string
-> 1 2 f
-Error: IFN arity mismatch: expected 1, got 2
-> , rev
-Error: missing argument
-> h: {x + y + z}
-{x + y + z}
-> h 1, 2
-Error: missing argument
-> h 1
-Error: missing argument
-> k: {7}
-{7}
-> 1 k 2
-Error: IFN arity mismatch: expected 0, got 2
-> 1 h 2
-Error: IFN arity mismatch: expected 3, got 2
-> 1 g
-Error: missing argument
-#+end_src
-
-TS shows =f= as =f[]=, =g 3= as =g[3]= and =h 1, 2= as =h[1; 2]=
-(projections), and rejects a lambda literal after a dyad. In infix
-position TS runs =k= (arity 0) and then takes =2= as the next expression
-(so =1 k 2= is =2=), and makes projections of =1 h 2= and =1 g=; b4
-reports them as errors. =1 2 f= is TS's arity error in b4 (TS: =1 4=).
-
 * TEST b4.scope-error : a call that fails still puts x y and z back
 #+begin_src
 > x: 5
@@ -127,7 +116,7 @@ reports them as errors. =1 2 f= is TS's arity error in b4 (TS: =1 4=).
 > y: 7
 7
 > e: {y: x + 0, nope}
-{y: x + 0, nope}
+{y: x + 0 , nope}
 > e 1
 Error: undefined word: nope
 > x
@@ -249,37 +238,13 @@ source on one b4i line.
 =/reset= ordering, the driver's too-long-line error and the Pascal vm
 are checked directly by =b4/test=, since tanco uses =/reset= itself.
 
-* TEST b4.shadow-juxt : a primitive name bound to a noun, then followed by a noun
-#+begin_src
-> rev: 7
-7
-> f: {rev x}
-{rev x}
-> f 1
-Error: not a dyad: x
-> +: 0
-0
-> 1 + 2
-Error: not a dyad: +
-> g: {x + y}
-{x + y}
-> +: g
-{x + y}
-> +
-{x + y}
-#+end_src
-
-In TS a noun followed by a noun is a sequence of expressions, and the
-last one is the value (=f 1= is =1=, =1 + 2= is =2= once =+= is =0=);
-b4 has no sequences yet, so a noun where a dyad goes is an error, as
-in =b4.lambda= (=1 2 f=). TS shows =+= bound to an arity-2 lambda as a
-projection, =g[]=.
-
 Out of memory, a failure changes nothing: every allocation that can fail
 leaves the variables as they were (the leak check runs after each line).
-Each test fills the arena with =p= pads first; the sizes were found by
-search, and each failing line's error comes from the step the test is
-named for (traced on the js engine).
+Each test fills the arena with =p= pads first. The sizes were found by
+search with an allocation trace (a copy of =imp.b4a= that prints each
+=mm-alloc= request), and each failing line's error comes from the step
+the test is named for. Where the search gave a range of sizes for the
+last pad, the test uses the middle of it.
 
 * TEST b4.oom-repro : a call that can't save x leaves x bound (Codex's repro)
 #+begin_src
@@ -289,13 +254,14 @@ named for (traced on the js engine).
 {1}
 > f
 Error: out of memory
-> 1 x
-Error: not a dyad: x
+> x
+Error: out of memory
 #+end_src
 
 =f= has to copy =x= (12k) to save it, and the arena can't fit a second
-copy. The call fails before binding anything, so =x= is still bound:
-=1 x= finds it ("not a dyad") without copying it.
+copy next to the line's own tokens. The call fails before binding
+anything, so =x= is still bound: reading =x= finds it (an unbound name
+is =undefined word=), but there is no room to copy it for the result.
 
 * TEST b4.oom-save-x : a failed save of x: x keeps its value
 #+begin_src
@@ -303,17 +269,15 @@ copy. The call fails before binding anything, so =x= is still bound:
 0
 > f: {1}
 {1}
-> p1: ! 3072 , 0
+> p1: ! 3050 , 0
 0
-> p2: ! 1538 , 0
+> p2: ! 1521 , 0
 0
-> p3: ! 765 , 0
+> p3: ! 750 , 0
 0
-> p4: ! 378 , 0
+> p4: ! 365 , 0
 0
-> p5: ! 185 , 0
-0
-> p6: ! 92 , 0
+> p5: ! 145 , 0
 0
 > f
 Error: out of memory
@@ -334,17 +298,15 @@ Freeing =p1= makes room to show it again.
 5
 > g: {x + y}
 {x + y}
-> p1: ! 3078 , 0
+> p1: ! 3056 , 0
 0
-> p2: ! 1535 , 0
+> p2: ! 1518 , 0
 0
-> p3: ! 763 , 0
+> p3: ! 749 , 0
 0
-> p4: ! 377 , 0
+> p4: ! 364 , 0
 0
-> p5: ! 184 , 0
-0
-> p6: ! 88 , 0
+> p5: ! 135 , 0
 0
 > g 1, 2
 Error: out of memory
@@ -366,17 +328,15 @@ Error: out of memory
 0
 > h: {x + y + z}
 {x + y + z}
-> p1: ! 3042 , 0
+> p1: ! 3020 , 0
 0
-> p2: ! 1517 , 0
+> p2: ! 1500 , 0
 0
-> p3: ! 754 , 0
+> p3: ! 740 , 0
 0
-> p4: ! 373 , 0
+> p4: ! 360 , 0
 0
-> p5: ! 194 , 0
-0
-> p6: ! 93 , 0
+> p5: ! 136 , 0
 0
 > h 10, 20, 30
 Error: out of memory
@@ -414,31 +374,31 @@ The copies of =x= and =y= are freed (the leak check would see them).
 6
 > a7: 7
 7
-> a8: 8
-8
-> p1: ! 3142 , 0
+> p1: ! 3134 , 0
 0
-> p2: ! 1562 , 0
+> p2: ! 1552 , 0
 0
-> p3: ! 772 , 0
+> p3: ! 761 , 0
 0
-> p4: ! 377 , 0
+> p4: ! 365 , 0
 0
-> p5: ! 179 , 0
+> p5: ! 167 , 0
 0
-> p6: ! 80 , 0
+> p6: ! 68 , 0
+0
+> p7: ! 13 , 0
 0
 > g 1, 2
 Error: out of memory
 > y
 5
-> 1 x
+> x
 Error: undefined word: x
 #+end_src
 
-The variables are full, so binding the new name =x= has to grow them,
-and that fails after =y= was bound to 2. =y= is put back to 5, and =x=
-stays unbound.
+The variables are full (17 names), so binding the new name =x= has to
+grow them, and that fails after =y= was bound to 2. =y= is put back to
+5, and =x= stays unbound.
 
 * TEST b4.oom-arg : an argument that runs out of memory: no call
 #+begin_src
@@ -448,17 +408,13 @@ stays unbound.
 {x}
 > y: 4 5
 4 5
-> p1: ! 3236 , 0
+> p1: ! 3220 , 0
 0
-> p2: ! 1614 , 0
+> p2: ! 1595 , 0
 0
-> p3: ! 793 , 0
+> p3: ! 782 , 0
 0
-> p4: ! 387 , 0
-0
-> p5: ! 163 , 0
-0
-> p6: ! 84 , 0
+> p4: ! 278 , 0
 0
 > f ! 300
 Error: out of memory
@@ -474,23 +430,17 @@ Error: out of memory
 #+begin_src
 > x: 1 2 3
 1 2 3
-> p1: ! 3261 , 0
+> p1: ! 3244 , 0
 0
-> p2: ! 1610 , 0
+> p2: ! 1595 , 0
 0
-> p3: ! 802 , 0
+> p3: ! 787 , 0
 0
-> p4: ! 392 , 0
+> p4: ! 378 , 0
 0
-> p5: ! 187 , 0
+> p5: ! 150 , 0
 0
-> p6: ! 84 , 0
-0
-> p7: ! 11 , 0
-0
-> p8: ! 5 , 0
-0
-> x: ! 10
+> x: ! 100
 Error: out of memory
 > p1: 0
 0
@@ -498,33 +448,38 @@ Error: out of memory
 1 2 3
 #+end_src
 
+There is room for =! 100=, but not for the copy that the variable keeps.
+
 * TEST b4.oom-assign-name : a failed copy of the name leaves the old value
 #+begin_src
-> x: 1 2 3
+> abcdefghijklmnopqrstuvwxyz: 1 2 3
 1 2 3
-> p1: ! 3261 , 0
+> p1: ! 3229 , 0
 0
-> p2: ! 1610 , 0
+> p2: ! 1593 , 0
 0
-> p3: ! 802 , 0
+> p3: ! 788 , 0
 0
-> p4: ! 392 , 0
+> p4: ! 379 , 0
 0
-> p5: ! 187 , 0
+> p5: ! 174 , 0
 0
-> p6: ! 84 , 0
+> p6: ! 72 , 0
 0
-> p7: ! 11 , 0
+> p7: ! 9 , 0
 0
-> p8: ! 5 , 0
+> p8: ! 9 , 0
 0
-> p9: ! 1 , 0
+> p9: ! 5 , 0
 0
-> x: ! 1
+> abcdefghijklmnopqrstuvwxyz: 5
 Error: out of memory
-> x
+> abcdefghijklmnopqrstuvwxyz
 1 2 3
 #+end_src
+
+A name takes one cell for each character, so this long name is the
+largest block that the assignment needs. Its copy is the last step.
 
 * TEST b4.oom-assign-new : a new name that can't be bound stays unbound
 #+begin_src
@@ -540,27 +495,27 @@ Error: out of memory
 3
 > a4: 4
 4
-> a5: 5
-5
-> a6: 6
-6
-> a7: 7
-7
-> p1: ! 3166 , 0
+> p1: ! 3189 , 0
 0
-> p2: ! 1574 , 0
+> p2: ! 1558 , 0
 0
-> p3: ! 778 , 0
+> p3: ! 773 , 0
 0
-> p4: ! 380 , 0
+> p4: ! 372 , 0
 0
-> p5: ! 181 , 0
+> p5: ! 171 , 0
 0
-> p6: ! 81 , 0
+> p6: ! 70 , 0
 0
-> p7: ! 31 , 0
+> p7: ! 20 , 0
 0
-> p8: ! 6 , 0
+> p8: ! 10 , 0
+0
+> p9: ! 5 , 0
+0
+> p10: ! 5 , 0
+0
+> p11: ! 2 , 0
 0
 > new: 1
 Error: out of memory
@@ -568,9 +523,11 @@ Error: out of memory
 0
 > x
 1 2 3
-> 1 new
+> new
 Error: undefined word: new
 #+end_src
+
+The variables are full (17 names), and there is no room to grow them.
 
 * TEST b4.oom-verbs : dyads and monads whose result doesn't fit change nothing
 #+begin_src
@@ -578,17 +535,17 @@ Error: undefined word: new
 1 2 3
 > v: ! 40 , 0
 0
-> p1: ! 3218 , 0
+> p1: ! 3196 , 0
 0
-> p2: ! 1605 , 0
+> p2: ! 1588 , 0
 0
-> p3: ! 798 , 0
+> p3: ! 784 , 0
 0
-> p4: ! 385 , 0
+> p4: ! 377 , 0
 0
-> p5: ! 183 , 0
+> p5: ! 173 , 0
 0
-> p6: ! 61 , 0
+> p6: ! 45 , 0
 0
 > v + 1
 Error: out of memory
@@ -604,26 +561,26 @@ Error: out of memory
 0
 #+end_src
 
+Each line has room for its copy of =v=, but not for the result.
+
 * TEST b4.mem-top : the variables can end at the top of the arena
 #+begin_src
 > x: 7
 7
 > f: {x}
 {x}
-> p1: ! 3240 , 0
+> p1: ! 3225 , 0
 0
-> p2: ! 1610 , 0
-0
-> p3: ! 790 , 0
-0
-> p4: ! 380 , 0
-0
-> p5: ! 180 , 0
-0
-> p6: ! 85 , 0
-0
-> p7: ! 40 , 0
-Error: out of memory
+> a1: 1
+1
+> a2: 2
+2
+> a3: 3
+3
+> a4: 4
+4
+> a5: 5
+5
 > p8: ! 15 , 0
 0
 > p8
@@ -632,16 +589,19 @@ Error: out of memory
 7
 > f 3
 3
-> 1 p7
-Error: undefined word: p7
+> a5
+5
 > p8: 0
 0
 > p8
 0
 #+end_src
 
-These pads leave the variables in mm's last block, which ends where
-b4i's data stack starts (=$F7F8=); its last cell holds =p8='s value.
+While =p1= is assigned, its value and the copy for the variable fill
+the arena, so the variables (which must grow for their third name) go
+to mm's last block. That block ends where b4i's data stack starts
+(=$F7F8=), and it has room for 9 names. =p8= is the ninth: its value is
+in the block's last cell.
 
 * TEST b4.mem-stack : a binding at the arena's top isn't overwritten by the data stack
 #+begin_src
@@ -649,26 +609,29 @@ b4i's data stack starts (=$F7F8=); its last cell holds =p8='s value.
 7
 > f: {x}
 {x}
-> p1: ! 3242 , 0
-Error: out of memory
-> p2: ! 1617 , 0
+> p1: ! 3225 , 0
 0
-> p3: ! 795 , 0
-0
-> p4: ! 388 , 0
-0
-> p5: ! 185 , 0
-0
-> p1: 0
-0
+> a1: 1
+1
+> a2: 2
+2
+> a3: 3
+3
+> a4: 4
+4
+> a5: 5
+5
 > g: {x + y}
 {x + y}
 > g 1, 2
 3
+> g
+{x + y}
 #+end_src
 
 mm's arena used to end at =$F800=, but b4i's data stack starts at
 =$F7F8=, so the last two cells of the arena's last block were the
-stack's bottom two. Here the variables were that block: binding =g=
-wrote its value there, the stack overwrote it, and =g= was lost (with
-7 blocks leaked). =b4/test='s =mm-top= vm check tests the boundary itself.
+stack's bottom two. Here the variables are that block, as in
+=b4.mem-top=: binding =g= writes its value to the last cell. With the
+old arena the stack overwrote it, and =g= was lost. =b4/test='s
+=mm-top= vm check tests the boundary itself.
