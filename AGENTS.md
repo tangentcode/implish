@@ -22,4 +22,32 @@ For every review finding (automated or human):
 ## Who does what
 
 - Workers don't merge, don't deploy, and don't resolve review threads.
-- Only Michal merges to `main`. implish.org is deployed by hand.
+- The swarm manages the implish board. Impbot merges a PR into `main`
+  after it passes the Codex and MinBot checks, unless the issue has the
+  `human-review` label.
+
+## Deploy
+
+Local host scripts on `tcode` deploy the browser site:
+
+- `/home/michal/ver/implish-redeploy` builds `origin/main` and serves it
+  at https://implish.org/ (production).
+- `/home/michal/ver/implish-work-redeploy` builds `origin/work` and
+  serves it at https://work.implish.org/ (staging).
+
+Each script fetches the branch into a separate worktree and runs
+`npx vite build` into a new release directory. If the build fails or
+gives no `index.html`, it stops and the live site does not change. It
+points the live symlink at the new release with one atomic rename
+(`mv -T`), and keeps the last 3 releases as backups. To roll back,
+point the live symlink at an older release. The production script also
+stops if the disk has less than 150 MB free.
+
+The swarm starts the deploy when a PR merges. Until that trigger is
+live, run the host script by hand on `tcode`.
+
+Do not deploy through GitHub Actions. Do not add a GitHub Actions
+workflow for deploys.
+
+`package-lock.json` is committed. Use `npm ci` so each build installs
+the same dependency versions.

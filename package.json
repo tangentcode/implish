@@ -7,7 +7,7 @@
     "build": "tsc",
     "build:core": "tsc",
     "watch": "tsc --watch",
-    "test": "npm run build && node test/run-org-tests.mjs",
+    "test": "npm run build && node test/run-org-tests.mjs && node test/check-repo-rules.mjs && node test/check-repo-rules-selftest.mjs",
     "dev": "vite",
     "preview": "vite preview",
     "repl": "node dist/imp-cmd.mjs"
