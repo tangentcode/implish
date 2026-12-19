@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Workflow rules (root-cause rule, branches and PRs, who merges) are in [AGENTS.md](AGENTS.md). Follow them.
+Workflow rules (root-cause rule, branches and PRs, who merges, deploy) are in [AGENTS.md](AGENTS.md). Follow them.
 
 ## Project Overview
 
@@ -217,7 +217,7 @@ npm run preview
 
 The Vite build automatically runs `npm run build` (TypeScript compilation) first via the `ensureCoreBuild` plugin, then bundles everything for the browser.
 
-**Deployment**: `dist-web/` is the live site served at implish.org. After running `npx vite build`, deploy the contents of `dist-web/` to the server.
+**Deployment**: The swarm manages the implish board. Impbot merges a PR into `main` after it passes the Codex and MinBot checks, unless the issue has the `human-review` label. Local host scripts on `tcode` deploy the site: `/home/michal/ver/implish-redeploy` builds `origin/main` for https://implish.org/ (production), and `/home/michal/ver/implish-work-redeploy` builds `origin/work` for https://work.implish.org/ (staging). Each script runs `npx vite build` into a new release directory and switches the live symlink atomically; a failed build leaves the live site as it was. The last 3 releases are kept for rollback. See [AGENTS.md](AGENTS.md#deploy) for details. Do not deploy through GitHub Actions.
 
 ### TypeScript Details
 
