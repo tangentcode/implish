@@ -66,7 +66,7 @@ Error: undefined word: bad
 > t: {x + bad}
 {x + bad}
 > a: concat[enlist :t; enlist 1 2]
-[{x + bad} 1 2]
+[{x + bad}; 1 2]
 > try[each; :a]
 [1 "undefined word: bad"]
 > x
@@ -78,7 +78,7 @@ Error: undefined word: bad
 > t: {x + bad}
 {x + bad}
 > a: concat[enlist :t; enlist 1 2]
-[{x + bad} 1 2]
+[{x + bad}; 1 2]
 > [try[each; :a] 42]
 [[1 "undefined word: bad"] 42]
 > v: try[each; :a]  w: 42
