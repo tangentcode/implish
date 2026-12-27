@@ -40,14 +40,6 @@ Of course, functional programming *does* have a lot to offer, so implish tries t
 
 The implish expression syntax borrows heavily from the APL family of languages (including K, J, and Nial), offering a rich assortment of  functional operations.
 
-As in K, you read an expression left to right, but it runs right to left. A dyad such as `+` or `*` takes the whole expression to its right as its right argument, and there is no precedence between verbs. A prefix verb such as `rev` takes only the term next to it. A comma runs the clause on its left first and passes its value on. Square brackets hold data: a `[ ]` block is not run. See [docs/evaluator.md](docs/evaluator.md).
-
-```implish
-2 + 3 * 5              .: 2 + (3 * 5) = 17 :.
-rev 1 2 3 + 10 20 30   .: (rev 1 2 3) + 10 20 30 = 13 22 31 :.
-1 2 3 + 10 20 30, rev  .: rev (1 2 3 + 10 20 30) = 33 22 11 :.
-```
-
 ```implish
 x: 0 1 2 3 4        .: "strand notation" for numeric arrays :.
 x: ! 5              .: same: "!" is "iota" or "range" :.
@@ -68,7 +60,8 @@ cheq[1 + ! 5; f[x]]   .: projection can be total application too :.
 
 The rules for the base syntax are simple:
 
-- strings are double quoted and fit on one line (using `\` for escapes)
+- strings are double quoted and fit on one line (using `\` for escapes:
+  `\" \\ \/ \b \f \n \r \t \uXXXX` as in JSON; any other escaped character stands for itself)
 - triple-backticks start and end multi-line strings (as in markdown)
 - numbers look like numbers
 - parentheses, square brackets, and curly braces form nested structures
@@ -152,11 +145,14 @@ To try it:
 ```bash
 npm install && npm run build
 node dist/imp-cmd.mjs  # REPL
+./impws                # WebSocket kernel for a REPL in the browser
 ```
+
+See [docs/impws.md](docs/impws.md) for the kernel, its options and its protocol.
 
 ### on the b4 virtual machine
 
-Implish also runs on [b4](https://github.com/tangentstorm/b4), a tiny forth-like vm, through an interpreter written in b4 assembly ([b4/imp.b4a](b4/imp.b4a)). Its lexer is built from b4's [pre](https://github.com/tangentstorm/b4/blob/main/b4a/pre.b4a) parsing matchers, and its values are int arrays in a small memory manager ([b4/mm.b4a](b4/mm.b4a)). It follows the same right-to-left rules as the TypeScript version ([docs/evaluator.md](docs/evaluator.md)), and it runs the demo from the home page, except the one line that needs a `( )` group: ints and strands, `! + - * ^ rev`, variables, `,` and `;`, lambdas and partial applications. It also runs in the browser on b4's js vm (`web/b4.html`, built to `dist-web/b4.html`). See [docs/b4.org](docs/b4.org) for the plan.
+Implish also runs on [b4](https://github.com/tangentstorm/b4), a tiny forth-like vm, through an interpreter written in b4 assembly ([b4/imp.b4a](b4/imp.b4a)). Its lexer is built from b4's [pre](https://github.com/tangentstorm/b4/blob/main/b4a/pre.b4a) parsing matchers, and its values are int arrays in a small memory manager ([b4/mm.b4a](b4/mm.b4a)). So far it runs the whole demo from the home page: ints and strands, `! + - * ^ rev`, variables, `,` and lambdas. It also runs in the browser on b4's js vm (`web/b4.html`, built to `dist-web/b4.html`). See [docs/b4.org](docs/b4.org) for the plan.
 
 ```bash
 b4/imp-b4 -e '1 + ! 10'    # prints 1 2 3 4 5 6 7 8 9 10 (b4 checkout at ~/ver/b4, or set B4=...)

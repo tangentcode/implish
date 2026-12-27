@@ -49,9 +49,7 @@ export enum SymT {
 export type ImpSymA = { kind: SymT }
 export type ImpLstA = { open:string, close:string }
 export type ImpDctA = { /* metadata for dictionaries */ }
-export type ImpJsfA = {arity:number, sourceIfn?:ImpVal, capturedArgs?:ImpVal[], sourceName?:string, doc?:string,
-  lazy?:boolean,    // projection passes the argument code unevaluated (ite, while, cond)
-  rawArg?:boolean}  // prefix use passes the next token as it is (the ? help word)
+export type ImpJsfA = {arity:number, sourceIfn?:ImpVal, capturedArgs?:ImpVal[], sourceName?:string, doc?:string}
 export type ImpIfnA = {arity:number, body:ImpVal[], doc?:string}
 
 // Individual types for each ImpVal variant
@@ -87,6 +85,10 @@ export const ImpQ = {
   isLst(x: ImpVal): x is ImpLst { return x[0] === ImpT.LST },
   isDct(x: ImpVal): x is ImpDct { return x[0] === ImpT.DCT },
   isIfn(x: ImpVal): x is ImpIfn { return x[0] === ImpT.IFN },
+  // Separators ';', '|' and newline end an expression (statement). ','
+  // never does: it only separates arguments or threads a value into a verb.
+  endsExpr(x: ImpVal): boolean { return x[0] === ImpT.SEP && x[2] !== ',' },
+  isComma(x: ImpVal): boolean { return x[0] === ImpT.SEP && x[2] === ',' },
 };
 
 /** Constructor to lift js types up into Implish **/
