@@ -358,8 +358,12 @@ function toXml(x: ImpVal): string {
   // For other types (SEP, INT, STR, MLS, JSF, JDY, END), treat as simple values
   return xmlTag('imp:' + x[0].toLowerCase(), {v: (x[2]??'').toString()})}
 
+function xmlEscape(s:string) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
 function xmlTag(tag:string, attrs:Record<string, string>, content?:string) {
-  let attrStr = Object.entries(attrs).map(([k,v])=>`${k}="${v}"`).join(' ')
+  let attrStr = Object.entries(attrs).map(([k,v])=>`${k}="${xmlEscape(String(v))}"`).join(' ')
   if (content) return `<${tag} ${attrStr}>${content}</${tag}>`
   else return `<${tag} ${attrStr}/>`
 }
@@ -512,6 +516,14 @@ export function createImpWords(): Record<string, ImpVal> {
       // Also handles parallel assignment with symbol vectors
       if (ImpQ.isSym(x)) {
         const varName = x[2].description!
+        // Unwrap single-element lists created by imparse (e.g., [2 +])
+        if (ImpQ.isLst(y)) {
+          const yList = y as ImpLst
+          const attrs = yList[1] as ImpLstA
+          if (yList[2].length === 1 && attrs.open === '[' && attrs.close === ']') {
+            y = yList[2][0]
+          }
+        }
         this.words[varName] = y
         return y
       } else if (x[0] === ImpT.SYMs) {
@@ -837,13 +849,14 @@ export function createImpWords(): Record<string, ImpVal> {
       // Return all defined word names as a SYMs vector
       return ImpC.syms(Object.keys(words).map(w => Symbol(w)))
     }, 0),
-    '?': imp.jsf(function(this: ImpEvaluator, x?: ImpVal) {
+    '?': imp.jsf(function(this: ImpEvaluator) {
       // If no argument follows, print general help
-      if (x === undefined) {
+      if (this.atEnd()) {
         printHelp(globalOutputProvider)
         return NIL
       }
-      // Otherwise x is the next token, unevaluated (see rawArg below)
+      // Otherwise consume next item as the word to look up
+      let x = this.nextItem()
       let name: string
       if (ImpQ.isSym(x)) {
         name = x[2].description!
@@ -2990,13 +3003,6 @@ export function createImpWords(): Record<string, ImpVal> {
       }
     }, -1),  // -1 indicates variadic
   }
-
-  // Lazy forms: a projection such as ite[c; a; b] passes the code of each
-  // argument unevaluated, so the word decides what to run.
-  for (const name of ['ite', 'while', 'cond']) (words[name] as ImpJsf)[1].lazy = true
-  // ? takes the next token as it is:  ? rev
-  ;(words['?'] as ImpJsf)[1].arity = -1
-  ;(words['?'] as ImpJsf)[1].rawArg = true
 
   // Add sourceName to all JSF entries for better display in partial applications
   for (const [name, value] of Object.entries(words)) {
