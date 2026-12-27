@@ -13,6 +13,6 @@
     "types": ["node"],
     "sourceMap": true
   },
-  "include": ["*.mts"],
+  "include": ["*.mts", "ik/*.mts"],
   "exclude": ["node_modules", "dist"]
 }
