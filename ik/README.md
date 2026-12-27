@@ -45,6 +45,11 @@ precedence.
 5. **A set-word takes the whole expression to its right.**
    `x: 2 + 3 * 4` sets x to 14.
 6. **Arguments run right to left**, also in `f[a; b]`. `x + x: 5` is 10.
+   The word that is called or indexed is looked up after its arguments run.
+   `ite`, `while` and `cond` are lazy: `ite[c; a; b]` passes the code of the
+   arguments, and only the code that is needed runs. A projection such as
+   `ite[c]` is lazy too. Its code runs when the last argument arrives. All
+   other calls, such as `ite[c; a] b`, compute the argument first.
 7. **A comma is a verb.** After a noun it is join: `1 2 , 3 4` is
    `1 2 3 4`. As a prefix it is enlist: `, 5` is a list with one item. It
    does not end a clause, as it does in implish.
@@ -67,6 +72,7 @@ and not all K text:
 - `[ ]` is a data block. It is not run. `( )` runs code and gives the last
   value, so `(1; 2)` is 2 and not a list.
 - `|` ends a statement.
+- Brackets cannot follow a `)`: use `(f) 5`, or a name, and not `(f)[5]`.
 
 ## Files
 

@@ -162,6 +162,75 @@ K has no postfix verbs. =2 != applies the number 2 to =!=, and that is an error.
 1
 #+end_src
 
+* TEST rebind-target : the target of a call is looked up after its arguments run
+#+begin_src
+> a: 10 20; a[(a: 30 40; 0)]
+30
+> a: 10 20; a (a: 30 40; 0)
+30
+> f: {x + 1}; f[(f: {x * 2}; 5)]
+10
+> f: {x + 1}; f (f: {x * 2}; 5)
+10
+> f: {x + 1}; f[(f: 10 20; 0)]
+10
+> f: {x + 1}; f (f: 10 20; 0)
+10
+> a: 10 20; a[(a: {x + 1}; 5)]
+6
+> f: {x + y}; 2 f (f: {x * y}; 5)
+10
+> new[(new: 5 6; 0)]
+5
+> d: :[`k 1]; d[(d: :[`k 2]; `k)]
+2
+> f: {x + y}; f[(f: {x - y}; 9); (f: {x * y}; 2)]
+7
+> each[f: {x + 1}; 1 2]
+2 3
+#+end_src
+
+The cases are: index, call, a change between data and a function, infix, a word that is new, a dictionary, and more than one argument.
+
+* TEST lazy-projection : a projection of a lazy word is lazy
+#+begin_src
+> choose: ite[1]; choose[2; 0]
+2
+> choose[echo "yes"; echo "no"]
+yes
+> pick: ite[0; echo "no"]; pick[echo "yes"]
+yes
+> p: choose[5]; p[echo "no"]
+5
+> k: 0; until: while[k < 3]; until[k: k + 1]; k
+3
+> h: type? ite; h[1; 2; echo "no"]
+int!
+> ite[1]
+ite[1]
+#+end_src
+
+The cases are: ite with one and two arguments, a projection of a projection, while, and a composition. =cond= takes any number of arguments, so it has no projection.
+
+* TEST lazy-values : a lazy word can get a value that is already computed
+#+begin_src
+> ite[0; 2] 3
+3
+> ite[1; 2] echo "runs"
+runs
+2
+> each[ite[0; 1]; 5 6]
+5 6
+> c: ite[0; 1]; c '[1 + 2]
+'[1 + 2]
+> i: ite 1; i[2; 3]
+2
+> 1 while 0
+Error: while: use while[condition; body]
+#+end_src
+
+Only =f[a; b]= passes code. All other calls compute the argument first. A list value is not run as code.
+
 * TEST dict-index : a dictionary is indexed by a symbol
 #+begin_src
 > d: :[`a 42; `b 1 , 2]

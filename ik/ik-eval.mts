@@ -11,7 +11,7 @@ import {impShow} from '../imp-show.mjs'
 import {ImpEvaluator, scanArity} from '../imp-eval.mjs'
 import {statements, readData, splitItems, formStrands, isFold, isVerbVal,
         type Node, type IkJsfA} from './ik-parse.mjs'
-import {createIkWords} from './ik-words.mjs'
+import {createIkWords, codeArg, valueArg} from './ik-words.mjs'
 
 /** The IK words. They are separate from the words of implish. */
 export let ikWords: Record<string, ImpVal> = createIkWords()
@@ -36,7 +36,7 @@ export class IkEvaluator extends ImpEvaluator {
 
   /** Run the items of a list as code; return the last value. */
   lastEval = async (xs: ImpLst | ImpTop): Promise<ImpVal> =>
-    (await this.evalList(xs)).pop() ?? NIL
+    valueArg(xs) ?? (await this.evalList(xs)).pop() ?? NIL
 
   /** Look up a word. Fold (+/) and scan (+\) words are made on demand. */
   lookup = (name: string): ImpVal => {
@@ -59,8 +59,9 @@ export class IkEvaluator extends ImpEvaluator {
       case 'verb': return n.name !== undefined ? this.lookup(n.name) : await this.eval(n.src!)
       case 'compose': {
         const g = await this.evalNode(n.g), f = await this.evalNode(n.f)
-        return imp.jsf(async (...xs: ImpVal[]) =>
+        const h = imp.jsf(async (...xs: ImpVal[]) =>
           await this.apply(f, [await this.apply(g, xs)]), (g[1] as IkJsfA).arity)
+        return this.keepLazy(g, h)
       }
       case 'apply': {
         const arg = await this.evalNode(n.arg)   // the right side runs first
@@ -68,8 +69,10 @@ export class IkEvaluator extends ImpEvaluator {
       }
       case 'call': {
         const args = await this.rightToLeft(n.args, a => this.evalNode(a))
-        return await this.apply(await this.evalNode(n.fn), args,
-          n.fn.k === 'verb' ? n.fn.name : undefined)
+        const f = await this.evalNode(n.fn)
+        // The argument of a prefix verb can store data in the verb's word.
+        if (args.length === 1 && !isVerbVal(f)) return await this.applyNoun(f, args[0])
+        return await this.apply(f, args, n.fn.k === 'verb' ? n.fn.name : undefined)
       }
     }
   }
@@ -89,8 +92,19 @@ export class IkEvaluator extends ImpEvaluator {
       const label = name ?? (f[0] === ImpT.JSF ? f[1].sourceName : undefined) ?? impShow(f)
       throw `[project] ${label}: valence error: expected ${arity} args, got ${args.length}`
     }
-    return await this.applyVerb(f, args)
+    const res = await this.applyVerb(f, args)
+    return args.length < arity ? this.keepLazy(f, res) : res
   }
+
+  /** Make g lazy if f is lazy. g is a new function that passes its
+   *  arguments to f: a projection or a composition. */
+  private keepLazy = (f: ImpVal, g: ImpVal): ImpVal => {
+    if (this.isLazy(f)) (g[1] as IkJsfA).lazy = true
+    return g
+  }
+
+  private isLazy = (f: ImpVal | undefined): boolean =>
+    f?.[0] === ImpT.JSF && !!(f[1] as IkJsfA).lazy
 
   /** Apply any value to one argument: call a function, or index data. */
   applyNoun = async (f: ImpVal, arg: ImpVal): Promise<ImpVal> => {
@@ -108,12 +122,13 @@ export class IkEvaluator extends ImpEvaluator {
 
   /** name[a; b]: call a function, or index data once per argument. */
   project = async (sym: string, xs: ImpVal[]): Promise<ImpVal> => {
-    const f = this.lookup(sym)
     const chunks = splitItems(xs)
-    if (f[0] === ImpT.JSF && (f[1] as IkJsfA).lazy) {
-      return await this.apply(f, chunks.map(c => imp.lst(undefined, c)), sym)
+    // Only a lazy word is looked up before its arguments, which do not run.
+    if (this.isLazy(this.words[sym])) {
+      return await this.apply(this.lookup(sym), chunks.map(codeArg), sym)
     }
     const args = await this.rightToLeft(chunks, c => this.lastEval(ImpC.top(c)))
+    const f = this.lookup(sym)   // the arguments can store a new value in sym
     if (isVerbVal(f)) return await this.apply(f, args, sym)
     let res = f
     for (const a of args) res = await this.applyNoun(res, a)

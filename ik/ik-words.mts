@@ -13,6 +13,30 @@ import '../imp-eval.mjs'
 import {createImpWords} from '../imp-defs.mjs'
 import {ikParse, JOIN, ENLIST, type IkJsfA} from './ik-parse.mjs'
 
+// A lazy word gets the code of its arguments from f[a; b]. Other calls, such
+// as  ite[c; a] x  or  each[ite[c; a]; x], give it values that have already
+// been computed. A value can be a list too, so its type does not show which
+// one it is. These two tables do.
+const codeArgs = new WeakSet<ImpVal>()
+const valueArgs = new WeakMap<ImpVal, ImpVal>()
+
+/** Mark tokens as the code of an argument for a lazy word. */
+export function codeArg(items: ImpVal[]): ImpVal {
+  const code = ImpC.top(items)
+  codeArgs.add(code)
+  return code
+}
+
+/** The value in code that a lazy word made from a value, if it is such code. */
+export function valueArg(code: ImpVal): ImpVal | undefined { return valueArgs.get(code) }
+
+/** Give a value to a shared lazy word as code that returns the value. */
+function valueAsCode(v: ImpVal): ImpVal {
+  const code = ImpC.top([v])
+  valueArgs.set(code, v)
+  return code
+}
+
 export function createIkWords(): Record<string, ImpVal> {
   const words = createImpWords()
 
@@ -28,7 +52,16 @@ export function createIkWords(): Record<string, ImpVal> {
   words[ENLIST] = words['enlist']
 
   // In ite[c; a; b] the word decides which code to run.
-  for (const name of ['ite', 'while', 'cond']) adapt(name, {lazy: true}, f => f as any)
+  for (const name of ['ite', 'cond']) {
+    adapt(name, {lazy: true}, shared => function (...xs) {
+      return shared.apply(this, xs.map(x => codeArgs.has(x) ? x : valueAsCode(x)))
+    })
+  }
+  // A loop must run its code again each time, so a value is of no use.
+  adapt('while', {lazy: true}, shared => function (...xs) {
+    if (!xs.every(x => codeArgs.has(x))) throw "while: use while[condition; body]"
+    return shared.apply(this, xs)
+  })
 
   // The shared ? reads the next token from the evaluator. IK passes the
   // token as an argument, so put it where the shared word looks for it.
