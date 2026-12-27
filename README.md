@@ -145,6 +145,9 @@ To try it:
 ```bash
 npm install && npm run build
 node dist/imp-cmd.mjs  # REPL
+./impws                # WebSocket kernel for a REPL in the browser
 ```
+
+See [docs/impws.md](docs/impws.md) for the kernel, its options and its protocol.
 
 If you'd like to talk to me about this, you can join the #implish discord channel from the  [TangentCode community page](https://tangentcode.com/community) or [find me on your favorite platform](http://tangentstorm.com/).

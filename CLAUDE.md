@@ -41,6 +41,7 @@ npm run preview
 ### Testing
 `npm test` builds, then runs every `TEST` heading in `imp-tests.org`, `prim-tests.org` and
 `test/*.org` through the quiet REPL (`test/run-org-tests.mjs`, no dependencies).
+It also runs the WebSocket kernel tests (`test/impws.test.mjs`).
 Add regression tests for each fixed issue in `test/issue-N.org` (fixtures in `test/fixtures/`).
 
 The REPL supports a `-q` or `--quiet` flag that suppresses the prompt, making it easier to pipe test cases and compare outputs.
@@ -86,6 +87,12 @@ The REPL supports a `-q` or `--quiet` flag that suppresses the prompt, making it
 - Tab completion for file paths (`%path`) and word names
 - History persistence in `~/.imp-history`
 - Handles multi-line input (unclosed delimiters)
+
+**imp-ws.mts**, **impws.mts**: WebSocket kernel for a browser REPL, and its command line
+- Jupyter-shaped JSON over `ws://127.0.0.1:4445`; see `docs/impws.md`
+- One environment for all connections; requests run one at a time
+- Only known web origins may connect, because implish code can run anything
+- Tests: `test/impws.test.mjs`
 
 **lib-file.mts**: File path utilities
 - `toNativePath()`: Converts implish paths (`%/d/path`) to OS paths (`d:/path` on Windows)
