@@ -1,0 +1,799 @@
+#+title: B4K: tests of the K rules
+#+tanco-format: 0.2
+#+name: b4k
+#+todo: TODO | DONE TEST
+
+These lines give the same output on B4K (=b4k/b4k -q=) and on IK, the K
+interpreter in =ik/= (=ik/ik -q=). The expected output is that of IK. Run
+them with =b4k/test=. What B4K does in another way is in
+[[file:b4k-only-tests.org][b4k-only-tests.org]]. The rules are in [[file:README.md][README.md]].
+
+* TEST k.examples : the required lines of issue #23
+#+begin_src
+> 2 + 3 * 5
+17
+> rev 1 2 3 + 10 20 30
+33 22 11
+> a: 1 + ! 3 ; rev a + 10 * a
+33 22 11
+#+end_src
+
+A dyad and a prefix verb each take all that is on their right:
+=rev a + 10 * a= is =rev (a + (10 * a))=.
+
+* TEST k.comma-example : the line of issue #21 with a comma
+#+begin_src
+> a: 1 + ! 3 ; rev a , + 10 * a
+[+[10 20 30]; 3, 2, 1]
+> rev a , 10 * a
+30 20 10 3 2 1
+#+end_src
+
+The comma is the join of K, so =rev= reverses all of =a , (+ 10 * a)=.
+The =+= has nothing on its left, so it is a prefix verb. It has only a
+dyadic form, so it gives the function =+[10 20 30]=, one item of the list.
+
+* TEST k.dyad : a dyad takes the whole expression on its right; no precedence
+#+begin_src
+> 2 + 3 * 5 + 7
+38
+> 10 - 5 - 2
+7
+> 2 * 3 + 4
+14
+> 1 + 2 * ! 3
+1 3 5
+> 1 + 2 + 3 + 4 + 5
+15
+> 1 + 2 - 3
+0
+#+end_src
+
+* TEST k.monad : a prefix verb takes the whole expression on its right
+#+begin_src
+> a: 1 + ! 3
+1 2 3
+> rev a + 1
+4 3 2
+> ! 3 + 10
+0 1 2 3 4 5 6 7 8 9 10 11 12
+> ! 2 * 3
+0 1 2 3 4 5
+> rev rev a + 1
+2 3 4
+> 100 + rev a * 2
+106 104 102
+> f: {x * 10}
+{x * 10}
+> f 3 + 1
+40
+> f f 2 + 1
+300
+> 2 * f 1 + f 3
+620
+> {x * x} 3 + 4
+49
+> rev x: 1 + ! 3
+3 2 1
+> x
+1 2 3
+#+end_src
+
+* TEST k.set : a set-word takes the whole expression on its right
+#+begin_src
+> x: 2 + 3 * 4
+14
+> 1 + y: 2 * 3
+7
+> y
+6
+> a: b: 5
+5
+> a + b
+10
+> f: {x * x} 7
+49
+> f
+49
+> a:
+Error: SET symbol a has no right-hand side
+#+end_src
+
+=f: {x * x} 7= calls the lambda, and =f= is 49.
+
+* TEST k.order : the right side runs first
+#+begin_src
+> x + x: 5
+10
+> bump: {n: n + x}
+{n: n + x}
+> n: 0
+0
+> bump 1 - bump 10
+1
+> n
+1
+#+end_src
+
+* TEST k.statements : ; and | end a statement
+#+begin_src
+> 1 ; 2
+2
+> 1 | 2
+2
+> 1 ;; 2
+2
+> ;
+> 1 ;
+1
+> ; 2
+2
+> a: 5 ; a * 2 ; a + 1
+6
+> f: {a: x + 1; a * 2}
+{a: x + 1 ; a * 2}
+> f 3
+8
+> a
+4
+> t: {x | y + 1}
+{x | y + 1}
+> 2 t 3
+4
+> g: {x + 1} ; g 5
+6
+#+end_src
+
+A line with no statement prints nothing. Each statement is parsed after
+the one before it ran, so =g= is a verb in the last line.
+
+* TEST k.projection : a verb with too few arguments is a value
+#+begin_src
+> -
+<fn[_; _]>
+> !
+<fn[_]>
+> + 1
++[1]
+> 1 +
++[1]
+> + 2 * 3
++[6]
+> p: + 1
++[1]
+> p 5
+6
+> p 2 * 3
+7
+> 1 + p 2
+4
+> p
++[1]
+> + +
++[<fn[_; _]>]
+> r: rev
+<fn[_]>
+> r 1 2 3 + 1
+4 3 2
+> g: {x + y * 2}
+{x + y * 2}
+> g 3
+{x + y * 2}[3]
+> h: g 3
+{x + y * 2}[3]
+> h 5
+13
+> 1 + h 2 + 3
+14
+> q: {x + y + z}
+{x + y + z}
+> r: q 1
+{x + y + z}[1]
+> s: r 2
+{x + y + z}[1][2]
+> s 3
+6
+#+end_src
+
+* TEST k.infix-lambda : a function of two arguments is a dyad
+#+begin_src
+> g: {x * 10 - y}
+{x * 10 - y}
+> 1 g 2
+8
+> 1 g 2 g 3
+-4
+> 1 + 2 g 3
+15
+> 1 g rev 1 2
+8 9
+> 2 {x - y} 5
+-3
+> p: g
+{x * 10 - y}
+> 3 p 1
+27
+> -: {x * 100 + y}
+{x * 100 + y}
+> 5 - 1
+505
+> 5 - 1 - 2
+1010
+#+end_src
+
+* TEST k.lambda : lambdas
+#+begin_src
+> f: {x * x}
+{x * x}
+> f
+{x * x}
+> f ! 4
+0 1 4 9
+> f 3 + 1
+16
+> k: {1 + 2}
+{1 + 2}
+> k
+3
+> k + 1
+4
+> 1 + k
+4
+> {7}
+{7}
+> m: {+ x}
+{+ x}
+> n: m 1
++[1]
+> n 5
+6
+> o: {in 5 + x}
+{in 5 + x}
+> in: {y: x * 2}
+{y: x * 2}
+> o 1
+12
+#+end_src
+
+* TEST k.shadow : a primitive name that is bound means the variable
+#+begin_src
+> f: {rev x}
+{rev x}
+> f 1 2 3
+3 2 1
+> rev: {x + 100}
+{x + 100}
+> f 1 2 3
+101 102 103
+> 2 + rev 3 + 1
+106
+> rev: 7
+7
+> rev + 1
+8
+> s: {rev: x}
+{rev: x}
+> s 5
+5
+> rev
+5
+#+end_src
+
+* TEST k.join : a comma after a term joins
+#+begin_src
+> 1 , 2
+1 2
+> 1 2 , 3 4
+1 2 3 4
+> 1 2 , 3 + 1
+1 2 4
+> x: ! 3
+0 1 2
+> x , x
+0 1 2 0 1 2
+> x: x , 9
+0 1 2 9
+> 0N , 1
+0N 1
+> e: ! 0
+
+> e , 5
+5
+> e , e
+
+> rev 1 2 , 3
+3 2 1
+> f: {x , y}
+{x , y}
+> 1 f 2
+1 2
+> 1 , {x}
+[1; {x}]
+> 1 2 , + 1
+[1, 2; +[1]]
+> k: {+ 1}
+{+ 1}
+> k , k
+[+[1]; +[1]]
+#+end_src
+
+* TEST k.enlist : a prefix comma makes a list of one item
+#+begin_src
+> , 5
+[5]
+> , 1 2
+[1 2]
+> , 1 , 2
+[1 2]
+> , , 5
+[[5]]
+> 1 , , 2
+[1, 2]
+> 1 2 , , 3 4
+[1, 2, 3 4]
+> e: ! 0
+
+> , e
+[]
+> x: , 5
+[5]
+> x , 6
+[5, 6]
+> 6 , x
+[6, 5]
+> x , x
+[5, 5]
+#+end_src
+
+* TEST k.lists : lists as values
+#+begin_src
+> l: 1 2 , + 1
+[1, 2; +[1]]
+> l
+[1, 2; +[1]]
+> l , l
+[1, 2; +[1]; 1, 2; +[1]]
+> , l
+[[1, 2; +[1]]]
+> rev l
+[+[1]; 2, 1]
+> rev , l
+[[1, 2; +[1]]]
+> rev rev l
+[1, 2; +[1]]
+> l , 5
+[1, 2; +[1]; 5]
+> 5 , l
+[5, 1, 2; +[1]]
+> m: l , , l
+[1, 2; +[1]; [1, 2; +[1]]]
+> m
+[1, 2; +[1]; [1, 2; +[1]]]
+> f: {x , x}
+{x , x}
+> f l
+[1, 2; +[1]; 1, 2; +[1]]
+> + l
++[[1, 2; +[1]]]
+#+end_src
+
+* TEST m2.iota-plus : =1 + ! 10= (the first target)
+#+begin_src
+> 1 + ! 10
+1 2 3 4 5 6 7 8 9 10
+#+end_src
+
+=! 10= is an mm-allocated int array, and =+= pairs the atom =1= with
+each of its items. Written =! 10= with a space: the TypeScript lexer
+reads =!10= as a =!msg2= symbol, so =1 + !10= is an error there.
+
+* TEST m3.comments : =.: :.= comments, which nest
+#+begin_src
+> .: c :. 1
+1
+> 1 .: a :. + 2
+3
+> .: a .: b :. c :. 5
+5
+#+end_src
+
+* TEST m3.rev-pow : =rev= and =^=
+#+begin_src
+> rev ! 0
+
+> rev 5
+Error: toArray expects list, vector, or string
+> 2 ^ 0
+1
+> 0 ^ 0
+1
+> -2 ^ 3
+-8
+> 3 ^ 3
+27
+> 1 2 3 ^ 2
+1 4 9
+> 2 ^ 1 2 3
+2 4 8
+#+end_src
+
+* TEST m3.scope : x y and z assigned in a lambda are local to the call
+#+begin_src
+> f: {x * x}
+{x * x}
+> x: 5
+5
+> f 2
+4
+> x
+5
+> q: {z: x + 1}
+{z: x + 1}
+> q 1
+2
+> z
+Error: undefined word: z
+#+end_src
+
+* TEST m3.scope-xyz : x y and z are put back after a call, whatever its arity
+#+begin_src
+> y: 5
+5
+> f: {y: x + 1}
+{y: x + 1}
+> f 1
+2
+> y
+5
+> x: 9
+9
+> d: {x: x + 1}
+{x: x + 1}
+> d 1
+2
+> x
+9
+> z: 2
+2
+> g: {z: x * 10}
+{z: x * 10}
+> g 1
+10
+> z
+2
+> k: {x: 3}
+{x: 3}
+> k
+3
+> x
+9
+> a2: {x + y}
+{x + y}
+> 1 a2 2
+3
+> x
+9
+> y
+5
+#+end_src
+
+* TEST m3.scope-global : other names a lambda assigns are global, as at the top level
+#+begin_src
+> m: {u: x}
+{u: x}
+> m 8
+8
+> u
+8
+> w: 1
+1
+> q: {w: x + 0}
+{w: x + 0}
+> q 4
+4
+> w
+4
+> a: 1
+1
+> a: a + 1
+2
+> a
+2
+> b: {a: a * x}
+{a: a * x}
+> b 10
+20
+> a
+20
+#+end_src
+
+* TEST m3.shadow-noun : a primitive name bound to a noun means the noun
+#+begin_src
+> rev: 42
+42
+> rev
+42
+> rev + 1
+43
+> 1 + rev
+43
+> *: 6
+6
+> *
+6
+> * + 1
+7
+> ^: 3 4
+3 4
+> ^ + 1
+4 5
+> -: 0
+0
+> -
+0
+> x: 1 2 3
+1 2 3
+> x + -
+1 2 3
+#+end_src
+
+* TEST m3.show : a lambda shows as its tokens
+#+begin_src
+> { x  *  x }
+{x * x}
+> {x, rev}
+{x, rev}
+> {1 2 3}
+{1 2 3}
+> {0N}
+{0N}
+> {-5 + x}
+{-5 + x}
+> { {x} }
+{{x}}
+> {x: 1}
+{x: 1}
+#+end_src
+
+* TEST m2.iota : =! n= is the ints 0 .. n-1
+#+begin_src
+> ! 3
+0 1 2
+> ! 1
+0
+> ! 0
+
+> 1 + 2 * ! 3
+1 3 5
+#+end_src
+
+An empty array prints as an empty line.
+
+* TEST m2.strand : juxtaposed ints are one array
+#+begin_src
+> 1 2 3
+1 2 3
+> 1 -2
+1 -2
+> 1 + 2 3
+3 4
+> 1 2 + 10 20
+11 22
+> 1 2 3 * 2
+2 4 6
+> -5 + ! 3
+-5 -4 -3
+#+end_src
+
+* TEST m2.errors : errors the TypeScript version reports the same way
+#+begin_src
+> 1 2 + 1 2 3
+Error: vector length mismatch
+> ! -1
+Error: ! requires non-negative integer
+> ! 0N
+Error: ! requires non-negative integer
+> 1 2 3
+1 2 3
+#+end_src
+
+The session goes on after an error.
+
+* TEST m2.undefined : names that aren't primitives
+#+begin_src
+> x
+Error: undefined word: x
+> 1 + x
+Error: undefined word: x
+> 1 / 2
+Error: undefined word: /
+#+end_src
+
+* TEST m2.lex : where one token ends and the next begins
+#+begin_src
+> 1+2
+Error: undefined word: +2
+> 1 +2
+Error: undefined word: +2
+> 12x
+Error: undefined word: x
+> 0Nx
+Error: undefined word: Nx
+> -0N
+Error: undefined word: N
+#+end_src
+
+These follow the TypeScript lexer table (=imp-load.mts=): tokens need
+no space between them, an int is =0N\b= or =-?\d+=, and anything
+else up to a space or delimiter is a symbol. So =1+2= is =1= then
+=+2=, and =0Nx= is =0= then =Nx=.
+
+* TEST m1.int : an integer literal evaluates to itself
+#+begin_src
+> 42
+42
+> 0
+0
+> 1234567
+1234567
+#+end_src
+
+* TEST m1.neg : negative literals
+#+begin_src
+> -7
+-7
+> -0
+0
+#+end_src
+
+A =-= directly before a digit is part of the number.
+
+* TEST m1.leading-zeros : leading zeros
+#+begin_src
+> 007
+7
+#+end_src
+
+* TEST m1.plus : =+= adds
+#+begin_src
+> 1 + 2
+3
+> 40 + 2
+42
+> 1 + -2
+-1
+#+end_src
+
+* TEST m1.minus : =-= subtracts
+#+begin_src
+> 10 - 3
+7
+> 3 - 10
+-7
+> 0 - 0
+0
+#+end_src
+
+* TEST m1.times : =*= multiplies
+#+begin_src
+> 6 * 7
+42
+> 6 * -7
+-42
+> 12345 * 6789
+83810205
+#+end_src
+
+* TEST m1.whitespace : spaces and tabs separate tokens
+#+begin_src
+>    5
+5
+> 5   
+5
+> 1    +    2
+3
+> 	7	+	1
+8
+#+end_src
+
+* TEST m1.blank : a blank line prints nothing
+#+begin_src
+> 
+> 1 + 1
+2
+>    
+> 2 + 2
+4
+#+end_src
+
+* TEST m1.many-lines : each line is evaluated on its own
+#+begin_src
+> 1
+1
+> 2
+2
+> 3 * 3
+9
+#+end_src
+
+* TEST m1.int32-max : the largest 32-bit int
+#+begin_src
+> 2147483647
+2147483647
+> 2147483646 + 1
+2147483647
+> -2147483647
+-2147483647
+#+end_src
+
+b4 cells are 32 bits. See =b4k.wrap= in the B4K-only file for what happens
+outside that range.
+
+* TEST m1.null-int : =0N= is the null int, the smallest 32-bit int
+#+begin_src
+> 0N
+0N
+> -2147483648
+0N
+> -2147483647 - 1
+0N
+> 0N + 1
+-2147483647
+> 0N * 0
+0
+#+end_src
+
+Implish's null int =0N= (from K) is the 32-bit minimum,
+=NULL_INT= in =imp-core.mts=. It prints as =0N= however it was made.
+
+* TEST vm.scope-error : a call that fails still puts x y and z back
+#+begin_src
+> x: 5
+5
+> y: 7
+7
+> e: {y: x + 0, nope}
+{y: x + 0 , nope}
+> e 1
+Error: undefined word: nope
+> x
+5
+> y
+7
+> n: {e x}
+{e x}
+> n 2
+Error: undefined word: nope
+> x
+5
+> y
+7
+#+end_src
+
+* TEST vm.chunks : sources are copied to the vm 16 bytes per line
+#+begin_src
+> 100 + 200 + 300
+600
+> 1000 + 2000 + 30
+3030
+> 1000 + 2000 + 300
+3300
+> 1 + 2 + 3 + 4 + 5 + 6 + 7 + 80
+108
+> 1 + 2 + 3 + 4 + 5 + 6 + 7 + 800
+828
+> 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8000
+8028
+#+end_src
+
+Lines of 15, 16, 17, 31, 32 and 33 bytes: the nul terminator lands at
+the end of a chunk, alone in a new chunk, or mid-chunk.
+
+* TEST vm.long-line : lines longer than a b4i input line
+#+begin_src
+> 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1
+100
+#+end_src
+
+Pascal's b4i truncates long input lines, so the driver never sends the
+source on one b4i line.

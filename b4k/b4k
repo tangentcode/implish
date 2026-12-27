@@ -1,0 +1,14 @@
+#!/bin/sh
+# b4k : run B4K, the K interpreter on the b4 virtual machine.
+#   b4k/b4k -e '2 + 3 * 5'       prints 17
+#   b4k/b4k [-q]                 line repl on stdin (-q: no prompt)
+# B4I=path/to/b4i picks the vm (e.g. imp/pas/b4i), as for b4/imp-b4.
+# Otherwise b4/imp-b4 builds the Rust b4i into .b4-build/ and B4K uses it.
+# The driver is b4/imp-b4.mjs, so its own messages start with "imp-b4:".
+set -eu
+ROOT=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+if [ -z "${B4I:-}" ]; then
+  B4I=$ROOT/.b4-build/release/b4i
+  [ -x "$B4I" ] || "$ROOT/b4/imp-b4" -e '' >&2     # builds it
+fi
+B4K_B4I=$B4I B4I=$ROOT/b4k/b4i-k exec node "$ROOT/b4/imp-b4.mjs" "$@"
