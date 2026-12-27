@@ -69,7 +69,6 @@
 :imp-e-got2 .", got 2"
 :imp-e-cvn ."comma-verb sequencing requires verb of arity 1 or 2, got arity "
 :imp-s-sp 01 20                              # " "
-:imp-s-cm 02 ', 20                           # ", "
 :imp-s-x 01 'x
 :imp-s-y 01 'y
 :imp-s-z 01 'z
@@ -349,17 +348,14 @@
       cd du dc c1 eq nt .i ov imp-puts .t .n
    zp zp rt
 
-:imp-showi                            # (a-) a strand token: TS shows 1 2 3 in a lambda as 1, 2, 3
-   du imp-rk ri c0 eq .i c0 imp-it ri imp-putn rt .t
-   li `imp-s-cm imp-showv rt
+:imp-showi li `imp-s-sp imp-showv rt   # (a-) an int or strand token, as written
 
 :imp-showl                            # (l-) print lambda l as {tokens}
    lb '{ imp-emit
    du imp-n du .i
       sw c0 imp-it sw                 # (pn)
-      .f du ri cl >imp-showt c4 ad    # a space after each token but the last,
-         cd du dc c1 eq nt .i         # and none before a ,
-            du ri c2 eq nt .i lb 20 imp-emit .t .t .n
+      .f du ri cl >imp-showt c4 ad    # a space after each token but the last
+         cd du dc c1 eq nt .i lb 20 imp-emit .t .n
    .e zp .t zp
    lb '} imp-emit rt
 
@@ -529,9 +525,13 @@
 :imp-next du @I imp-it ri c1 +I zp imp-res rt   # (t-tc) the next token
 :imp-peek du @I imp-it ri imp-res rt  # (t-tc) the next token, staying put
 
-:imp-sep?                             # (t-t?) is a , next? if so, pass it
+:imp-comma?                           # (t-t?) is a , next?
    imp-done? .i c0 rt .t
-   imp-peek c2 eq du .i c1 +I zp .t rt
+   imp-peek c2 eq rt
+
+:imp-sep?                             # (t-t?) is a , next? if so, pass it and any right
+   imp-comma? nt .i c0 rt .t          # after it: as in TS, nothing between two is no clause
+   .w imp-comma? .d c1 +I zp .o n1 rt
 
 :imp-more?                            # (t-t?) does the clause go on: a token, not a ,
    imp-done? .i c0 rt .t @E .i c0 rt .t
@@ -636,7 +636,7 @@
 
 :imp-assign                           # (ts-tx) name: clause -- the clause's value, assigned
    dc cl >imp-clause                  # (tx|s)
-   du c0 eq .i cd zp rt .t
+   @E .i imp-drop c0 cd zp rt .t      # it failed (x may be the part before the error)
    du imp-dcopy du c0 eq .i zp imp-drop c0 cd zp rt .t   # (txy)
    cd imp-copy du c0 eq .i zp imp-drop rt .t   # (txyw)
    lb 02 ov wi                        # w is a name: the env's keys all are
@@ -683,7 +683,7 @@
    dc imp-op do sw imp-drop cd rt
 
 :imp-expr                             # (t-tx) clauses joined by ,
-   imp-clause sw                      # (xt)
+   imp-sep? zp imp-clause sw          # (xt) a leading , is passed over
    .w imp-sep? @E nt an .d imp-then .o
    sw rt
 
@@ -694,6 +694,6 @@
    c0 !E c0 !I
    imp-load du c0 eq .i zp rt .t      # (t)
    @E .i imp-drop rt .t               # it didn't lex
-   du imp-n c0 eq .i imp-drop rt .t   # a blank line is nil: it prints nothing
+   imp-sep? zp imp-done? .i imp-drop rt .t   # blank, or only commas: nil, prints nothing
    imp-expr sw
    imp-drop @E nt .i du imp-show .t imp-drop rt

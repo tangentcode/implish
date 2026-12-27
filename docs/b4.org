@@ -179,9 +179,20 @@ in vm memory across lines.
 - Scope, as TS's =applyIfn=: a call saves =x=, =y= and =z=, binds its
   arguments, and afterwards puts all three back (unbinding any that
   weren't bound), so they are the only locals. Any other name assigned
-  in a body is the one global variable (=m3.scope*=). One difference:
-  TS restores only when the body returns, so after a failed call TS
-  leaves the arguments bound; b4 restores either way (=b4.scope-error=).
+  in a body is the one global variable (=m3.scope*=). They are put back
+  after a failed call too (=m3.scope-error=; TS does so since issue #9).
+- A clause that fails assigns nothing (=m3.assign-fail=).
+- Nothing between two commas, or before the first, is no clause: =1 , , 2=
+  is =1 , 2=, and a line of only commas prints nothing (=m3.commas=;
+  issue #8). A lambda whose body is only commas is nil when called in
+  TS; b4 has no nil, so there it is a =missing argument= error.
+- A lambda shows its tokens as written: ={1 2 3}=, ={x , rev}=
+  (=m3.show=; issue #11).
+- In TS a =,= right after a lambda literal passes it arguments
+  (={x + 1}, 2= is =3=; issue #8). b4 starts a new clause, so it is =2=.
+- An unclosed ={= or =.:= makes the TS repl read more lines (issue #17).
+  b4 takes one line at a time, so it is an error there (=unclosed {=,
+  =unterminated comment=).
 - Out of memory changes nothing: a call that can't copy =x= =y= =z=
   to save them fails before binding anything, putting them back never
   allocates (so a bind that fails halfway is undone), and a failed

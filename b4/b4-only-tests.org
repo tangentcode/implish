@@ -120,34 +120,6 @@ position TS runs =k= (arity 0) and then takes =2= as the next expression
 (so =1 k 2= is =2=), and makes projections of =1 h 2= and =1 g=; b4
 reports them as errors. =1 2 f= is TS's arity error in b4 (TS: =1 4=).
 
-* TEST b4.scope-error : a call that fails still puts x y and z back
-#+begin_src
-> x: 5
-5
-> y: 7
-7
-> e: {y: x + 0, nope}
-{y: x + 0, nope}
-> e 1
-Error: undefined word: nope
-> x
-5
-> y
-7
-> n: {e x}
-{e x}
-> n 2
-Error: undefined word: nope
-> x
-5
-> y
-7
-#+end_src
-
-TS's =applyIfn= restores =x=, =y= and =z= only when the body returns,
-so after =e 1= fails it shows =1= for both =x= and =y=. b4 puts them
-back on the way out either way.
-
 * TEST b4.pow : ^ is int-only
 #+begin_src
 > 2 ^ -1

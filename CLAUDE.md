@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+Workflow rules (root-cause rule, branches and PRs, who merges, deploy) are in [AGENTS.md](AGENTS.md). Follow them.
+
 ## Project Overview
 
 Implish is a tiny, ultraportable programming language designed to be embedded across different tech stacks. It combines an imperative core (inspired by Eric Hehner's "A Practical Theory of Programming") with functional, array-centric features borrowed from APL/K/J/Nial.
@@ -37,11 +39,14 @@ npm run preview
 ```
 
 ### Testing
-`imp-tests.org` and `prim-tests.org` are tanco suites for the TS REPL:
-`tanco run -t imp-tests.org -c "'./imp -q'"` (note the inner quotes).
+`npm test` builds, then runs every `TEST` heading in `imp-tests.org`, `prim-tests.org` and
+`test/*.org` through the quiet REPL (`test/run-org-tests.mjs`, no dependencies).
+It also runs the WebSocket kernel tests (`test/impws.test.mjs`).
+Add regression tests for each fixed issue in `test/issue-N.org` (fixtures in `test/fixtures/`).
 
-`b4/test` runs everything: those two suites, plus the b4 suites
+`b4/test` runs the tanco suites: `imp-tests.org` and `prim-tests.org` on TS, plus the b4 suites
 (`b4/b4-tests.org` on both TS and b4, `b4/b4-only-tests.org` on b4).
+To run one suite: `tanco run -t imp-tests.org -c "'./imp -q'"` (note the inner quotes).
 
 The REPL supports a `-q` or `--quiet` flag that suppresses the prompt, making it easier to pipe test cases and compare outputs.
 
@@ -96,6 +101,12 @@ The interpreter is b4 assembly in `b4/imp.b4a`, loaded after b4's
 - Tab completion for file paths (`%path`) and word names
 - History persistence in `~/.imp-history`
 - Handles multi-line input (unclosed delimiters)
+
+**imp-ws.mts**, **impws.mts**: WebSocket kernel for a browser REPL, and its command line
+- Jupyter-shaped JSON over `ws://127.0.0.1:4445`; see `docs/impws.md`
+- One environment for all connections; requests run one at a time
+- Only known web origins may connect, because implish code can run anything
+- Tests: `test/impws.test.mjs`
 
 **lib-file.mts**: File path utilities
 - `toNativePath()`: Converts implish paths (`%/d/path`) to OS paths (`d:/path` on Windows)
@@ -227,7 +238,7 @@ npm run preview
 
 The Vite build automatically runs `npm run build` (TypeScript compilation) first via the `ensureCoreBuild` plugin, then bundles everything for the browser.
 
-**Deployment**: `dist-web/` is the live site served at implish.org. After running `npx vite build`, deploy the contents of `dist-web/` to the server.
+**Deployment**: The swarm manages the implish board. Impbot merges a PR into `main` after it passes the Codex and MinBot checks, unless the issue has the `human-review` label. Local host scripts on `tcode` deploy the site: `/home/michal/ver/implish-redeploy` builds `origin/main` for https://implish.org/ (production), and `/home/michal/ver/implish-work-redeploy` builds `origin/work` for https://work.implish.org/ (staging). Each script runs `npx vite build` into a new release directory and switches the live symlink atomically; a failed build leaves the live site as it was. The last 3 releases are kept for rollback. See [AGENTS.md](AGENTS.md#deploy) for details. Do not deploy through GitHub Actions.
 
 ### TypeScript Details
 

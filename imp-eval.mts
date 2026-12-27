@@ -143,6 +143,52 @@ export class ImpEvaluator {
   }
   atEnd = (): boolean => this.pos >= this.here.length
 
+  // Does the current expression end here? True at END or at ';', '|' or
+  // newline (see ImpQ.endsExpr), looking past any commas: a comma only
+  // separates arguments (skipped by nextNounItem) or threads a value into
+  // a verb (`2, + 3`, handled in evalList), so `{x + 1},; 7` ends at ';'.
+  atExprEnd = (): boolean => {
+    let i = this.pos
+    while (i < this.here.length && ImpQ.isComma(this.here[i])) i++
+    return i >= this.here.length || ImpQ.endsExpr(this.here[i]) }
+
+  // is the next item a ',' separator?
+  atComma = (): boolean => !this.atEnd() && ImpQ.isComma(this.here[this.pos])
+
+  // Collect up to `arity` arguments for a verb. Stops early at the end of
+  // the expression, so a verb never takes its arguments from the next one.
+  // If eagerly=true (for monadic functions), don't look ahead for infix operators.
+  collectArgs = async (arity: number, eagerly: boolean): Promise<ImpVal[]> => {
+    let args: ImpVal[] = []
+    for (let i = 0; i < arity; i++) {
+      if (this.atExprEnd()) break
+      try {
+        args.push(await this.nextNoun(eagerly))
+      } catch (e) {
+        // If we can't get an argument (e.g., hit END), stop collecting
+        if (String(e).includes("unexpected end of input")) break
+        throw e
+      }
+    }
+    return args }
+
+  // Apply a verb to collected args, building a partial application
+  // for a JSF that got fewer args than its arity.
+  applyVerb = async (f: ImpVal, args: ImpVal[]): Promise<ImpVal> => {
+    if (f[0] === ImpT.IFN) return await this.applyIfn(f as ImpIfn, args)
+    let originalFn = f as ImpJsf
+    let arity = originalFn[1].arity
+    if (args.length >= arity) return await originalFn[2].apply(this, args)
+    let capturedArgs = args
+    return [ImpT.JSF, {
+      arity: arity - args.length,
+      sourceIfn: originalFn,
+      capturedArgs: capturedArgs,
+      sourceName: originalFn[1].sourceName
+    }, async (...remainingArgs: ImpVal[]) => {
+      return await originalFn[2].apply(this, [...capturedArgs, ...remainingArgs])
+    }]}
+
   /// sets this.item and this.wc
   nextItem = (): ImpVal => {
     let x = (this.pos >= this.here.length) ? END : this.here[this.pos++]
@@ -191,11 +237,16 @@ export class ImpEvaluator {
   peek = (): {item: ImpVal, wc: ImpP}|null => {
     if (this.atEnd()) return null
     let [item, wc, pos] = [this.item, this.wc, this.pos]
-    this.nextItem()
-    let [peekItem, peekWC] = [this.item, this.wc]
-    // !! why does this give "TypeError: Cannot create property '2' on number '1'" ?!?
-    // [this.item, this.wc, this.pos] = [item, wc, pos]
-    this.item = item; this.wc = wc; this.pos = pos
+    let peekItem: ImpVal | undefined, peekWC: ImpP | undefined
+    // restore position even if lookup throws (e.g. undefined word)
+    try {
+      this.nextItem()
+      ;[peekItem, peekWC] = [this.item, this.wc]
+    } finally {
+      // !! why does this give "TypeError: Cannot create property '2' on number '1'" ?!?
+      // [this.item, this.wc, this.pos] = [item, wc, pos]
+      this.item = item; this.wc = wc; this.pos = pos
+    }
     if (!peekItem || !peekWC) return null
     return {item: peekItem, wc: peekWC}}
 
@@ -300,15 +351,14 @@ export class ImpEvaluator {
 
   // Collect next noun - handles assignments, get-words, verbs, and regular nouns
   private async nextNounItem(): Promise<ImpVal> {
-    let res = this.nextItem()
     // Skip separators (commas are used to separate function arguments)
-    while (res[0] === ImpT.SEP && res[2] === ',') {
-      res = this.nextItem()
-    }
-    // Check for END (ran out of input)
-    if (res[0] === ImpT.END) {
+    while (this.atComma()) this.pos++
+    // Check for END (ran out of input). Any other separator (; | newline)
+    // ends the expression too, and is left for the caller to consume.
+    if (this.atExprEnd()) {
       throw "unexpected end of input (missing argument?)"
     }
+    let res = this.nextItem()
     // Handle different word classes
     if (this.wc === ImpP.S) {
       // Assignment - evaluate and return the assigned value
@@ -325,44 +375,9 @@ export class ImpEvaluator {
       if (res[0] === ImpT.JSF) {
         res = this.modifyVerb(res as ImpJsf)
       }
-      let args = []
-      // Get arity from function metadata
-      let arity = (res[1] as ImpJsfA | ImpIfnA).arity
-      // Collect arguments, stopping if we hit END
       // For monadic (arity-1) functions, collect eagerly (no lookahead for infix ops)
-      let eagerly = (arity === 1)
-      for (let i = 0; i < arity; i++) {
-        if (this.atEnd()) break
-        try {
-          args.push(await this.nextNoun(eagerly))
-        } catch (e) {
-          // If we can't get an argument (e.g., hit END), stop collecting
-          if (String(e).includes("unexpected end of input")) break
-          throw e
-        }
-      }
-      // Handle partial application
-      if (res[0] === ImpT.IFN) {
-        return await this.applyIfn(res as ImpIfn, args)
-      } else {
-        // JSF - check if we need partial application
-        if (args.length < arity) {
-          // Create partial application
-          let partialArity = arity - args.length
-          let capturedArgs = args
-          let originalFn = res as ImpJsf
-          return [ImpT.JSF, {
-            arity: partialArity,
-            sourceIfn: originalFn,
-            capturedArgs: capturedArgs,
-            sourceName: originalFn[1].sourceName
-          }, async (...remainingArgs: ImpVal[]) => {
-            return await originalFn[2].apply(this, [...capturedArgs, ...remainingArgs])
-          }]
-        } else {
-          return await (res as ImpJsf)[2].apply(this, args)
-        }
-      }
+      let arity = (res[1] as ImpJsfA | ImpIfnA).arity
+      return await this.applyVerb(res, await this.collectArgs(arity, arity === 1))
     } else if (this.wc !== ImpP.N && this.wc !== ImpP.Q) {
       throw "expected a noun, got: " + impShow(res)
     }
@@ -395,44 +410,9 @@ export class ImpEvaluator {
       if (nextX[0] === ImpT.JSF) {
         nextX = this.modifyVerb(nextX as ImpJsf)
       }
-      let args = []
-      // Get arity from function metadata
-      let arity = (nextX[1] as ImpJsfA | ImpIfnA).arity
-      // Collect arguments, stopping if we hit END
       // For monadic (arity-1) functions, collect eagerly (no lookahead for infix ops)
-      let eagerly = (arity === 1)
-      for (let i = 0; i < arity; i++) {
-        if (this.atEnd()) break
-        try {
-          args.push(await this.nextNoun(eagerly))
-        } catch (e) {
-          // If we can't get an argument (e.g., hit END), stop collecting
-          if (String(e).includes("unexpected end of input")) break
-          throw e
-        }
-      }
-      // Handle partial application
-      if (nextX[0] === ImpT.IFN) {
-        value = await this.applyIfn(nextX as ImpIfn, args)
-      } else {
-        // JSF - check if we need partial application
-        if (args.length < arity) {
-          // Create partial application
-          let partialArity = arity - args.length
-          let capturedArgs = args
-          let originalFn = nextX as ImpJsf
-          value = [ImpT.JSF, {
-            arity: partialArity,
-            sourceIfn: originalFn,
-            capturedArgs: capturedArgs,
-            sourceName: originalFn[1].sourceName
-          }, async (...remainingArgs: ImpVal[]) => {
-            return await originalFn[2].apply(this, [...capturedArgs, ...remainingArgs])
-          }]
-        } else {
-          value = await (nextX as ImpJsf)[2].apply(this, args)
-        }
-      }
+      let arity = (nextX[1] as ImpJsfA | ImpIfnA).arity
+      value = await this.applyVerb(nextX, await this.collectArgs(arity, arity === 1))
     } else if (this.wc === ImpP.Q) {
       value = nextX
     } else {
@@ -487,19 +467,18 @@ export class ImpEvaluator {
     if (args.length >= 2) this.words['y'] = args[1]
     if (args.length >= 3) this.words['z'] = args[2]
 
-    // Execute body
+    // Execute body, restoring word bindings even if it throws
     let body: ImpLst = imp.lst({open: '{', close: '}'}, fn[2])
-    let result = await this.lastEval(body)
-
-    // Restore word bindings
-    if (savedX !== undefined) this.words['x'] = savedX
-    else delete this.words['x']
-    if (savedY !== undefined) this.words['y'] = savedY
-    else delete this.words['y']
-    if (savedZ !== undefined) this.words['z'] = savedZ
-    else delete this.words['z']
-
-    return result
+    try {
+      return await this.lastEval(body)
+    } finally {
+      if (savedX !== undefined) this.words['x'] = savedX
+      else delete this.words['x']
+      if (savedY !== undefined) this.words['y'] = savedY
+      else delete this.words['y']
+      if (savedZ !== undefined) this.words['z'] = savedZ
+      else delete this.words['z']
+    }
   }
 
   wordClass = (x: ImpVal): ImpP => wordClass(x)
@@ -743,9 +722,15 @@ export class ImpEvaluator {
   evalList = async (xs:ImpLst|ImpTop): Promise<ImpVal[]> => {
     // First, parse/normalize the tree (strands + M-expressions)
     xs = imparse(xs, this.words) as ImpLst|ImpTop
-    // walk from left to right, building up values to emit
-    let done = false, tb: TreeBuilder<ImpVal> = new TreeBuilder()
     this.enter(xs)
+    // leave even if evaluation throws, so a caught error (e.g. in 'try')
+    // doesn't leave the evaluator positioned inside the failed list
+    try { return await this.evalHere() }
+    finally { this.leave() }}
+
+  // walk the current list from left to right, building up values to emit
+  private evalHere = async (): Promise<ImpVal[]> => {
+    let done = false, tb: TreeBuilder<ImpVal> = new TreeBuilder()
     while (!done) {
       // Handle separators - check for comma-verb sequencing
       this.nextItem()
@@ -805,49 +790,11 @@ export class ImpEvaluator {
           if (x[0] === ImpT.JSF) {
             x = this.modifyVerb(x as ImpJsf)
           }
-          let args = []
           // Get arity from function metadata
-          let arity = (x[1] as ImpJsfA | ImpIfnA).arity
-          // Collect arguments, stopping if we hit END or separator
           // For monadic (arity-1) functions, collect eagerly (no lookahead for infix ops)
-          let eagerly = (arity === 1)
-          for (let i = 0; i < arity; i++) {
-            if (this.atEnd()) break
-            // Peek ahead to see if next is a separator - if so, stop collecting args
-            let nextPos = this.pos
-            if (nextPos < this.here.length && this.here[nextPos][0] === ImpT.SEP) break
-            try {
-              args.push(await this.nextNoun(eagerly))
-            } catch (e) {
-              // If we can't get an argument, stop collecting
-              if (String(e).includes("unexpected end of input") ||
-                  String(e).includes("expected a noun")) break
-              throw e
-            }
-          }
+          let arity = (x[1] as ImpJsfA | ImpIfnA).arity
           // Apply the verb and get result
-          let result: ImpVal
-          if (x[0] === ImpT.IFN) {
-            result = await this.applyIfn(x as ImpIfn, args)
-          } else {
-            // JSF - check if we need partial application
-            if (args.length < arity) {
-              // Create partial application
-              let partialArity = arity - args.length
-              let capturedArgs = args
-              let originalFn = x as ImpJsf
-              result = [ImpT.JSF, {
-                arity: partialArity,
-                sourceIfn: originalFn,
-                capturedArgs: capturedArgs,
-                sourceName: originalFn[1].sourceName
-              }, async (...remainingArgs: ImpVal[]) => {
-                return await originalFn[2].apply(this, [...capturedArgs, ...remainingArgs])
-              }]
-            } else {
-              result = await (x as ImpJsf)[2].apply(this, args)
-            }
-          }
+          let result = await this.applyVerb(x, await this.collectArgs(arity, arity === 1))
           // Apply infix operators to the result (if any)
           result = await this.modifyNoun(result)
           tb.emit(result)
@@ -857,33 +804,19 @@ export class ImpEvaluator {
           x = await this.eval(x)
           // Check if evaluation produced a verb (e.g., {x * 2} → IFN)
           if (this.wordClass(x) === ImpP.V) {
-            // Only try to apply if there are more items (don't fail at END)
-            // This allows {x + 2} to return a function value instead of trying to collect args
-            if (!this.atEnd()) {
+            // Only try to apply if more items follow in this expression
+            // (not at END, ';', '|' or newline). This allows {x + 2} and
+            // `f: {x + 1}; f[2]` to yield a function value instead of
+            // trying to collect args from the next expression.
+            if (!this.atExprEnd()) {
               // Apply verb modifiers (composition, etc.) only to JSF for now
               if (x[0] === ImpT.JSF) {
                 x = this.modifyVerb(x as ImpJsf)
               }
-              let args = []
-              // Get arity from function metadata
               let arity = (x[1] as ImpJsfA | ImpIfnA).arity
-              for (let i = 0; i < arity; i++) {
-                if (this.atEnd()) break  // Stop if we run out of arguments
-                try {
-                  args.push(await this.nextNoun())
-                } catch (e) {
-                  // If we can't get an argument (e.g., hit END), stop collecting
-                  if (String(e).includes("unexpected end of input")) break
-                  throw e
-                }
-              }
-              if (x[0] === ImpT.IFN) {
-                tb.emit(await this.applyIfn(x as ImpIfn, args))
-              } else {
-                tb.emit(await (x as ImpJsf)[2].apply(this, args))
-              }
+              tb.emit(await this.applyVerb(x, await this.collectArgs(arity, false)))
             } else {
-              // At end - just emit the verb as a value
+              // At end of expression - just emit the verb as a value
               tb.emit(x)
             }
           } else {
@@ -909,7 +842,6 @@ export class ImpEvaluator {
           break
         default: throw "evalList: invalid word class: " + this.wc
       }}
-    this.leave()
     return tb.root as ImpVal[]}
 
   // evaluate a list but return last expression

@@ -48,9 +48,11 @@ const bytes = Buffer.alloc(Math.ceil(end / 64) * 64)
 b4iRun(cmds).forEach((cells, line) => cells.forEach((v, i) => bytes.writeInt32LE(v | 0, line * 64 + i * 4)))
 
 const git = args => spawnSync('git', ['-C', B4, ...args], { encoding: 'utf8' }).stdout.trim()
+// the last b4 commit that changed pre.b4a, not b4's HEAD: the image must
+// not go stale when b4 gets commits that don't touch what it's made from
 const image = {
   about: 'implish for b4: b4a/pre.b4a (from b4), b4/mm.b4a and b4/imp.b4a, assembled by b4/mkimage.mjs',
-  b4commit: git(['rev-parse', 'HEAD']) + (git(['status', '--porcelain', 'b4a/pre.b4a']) ? ' (pre.b4a modified)' : ''),
+  b4commit: git(['log', '-1', '--format=%H', '--', 'b4a/pre.b4a']) + (git(['status', '--porcelain', 'b4a/pre.b4a']) ? ' (pre.b4a modified)' : ''),
   end, labels,
   ram: bytes.subarray(0, end).toString('base64'),
 }

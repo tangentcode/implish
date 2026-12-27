@@ -610,7 +610,7 @@ noun (=f 3 + 1= is =(f 3) + 1=). All as in TS.
 > {x, rev}
 {x, rev}
 > {1 2 3}
-{1, 2, 3}
+{1 2 3}
 > {0N}
 {0N}
 > {-5 + x}
@@ -619,9 +619,84 @@ noun (=f 3 + 1= is =(f 3) + 1=). All as in TS.
 {{x}}
 > {x: 1}
 {x: 1}
+> {x , rev}
+{x , rev}
+> {1, 2 3}
+{1 , 2 3}
 #+end_src
 
-TS shows adjacent ints inside a lambda with commas.
+A strand inside a lambda shows as written, without commas (issue #11).
+A =,= separator shows with a space on each side; =x,= is a name.
+
+* TEST m3.scope-error : a call that fails still puts x y and z back
+#+begin_src
+> x: 5
+5
+> y: 7
+7
+> e: {y: x + 0, nope}
+{y: x + 0 , nope}
+> e 1
+Error: undefined word: nope
+> x
+5
+> y
+7
+> n: {e x}
+{e x}
+> n 2
+Error: undefined word: nope
+> x
+5
+> y
+7
+#+end_src
+
+Issue #9: TS restores them too when the body throws.
+
+* TEST m3.assign-fail : a clause that fails assigns nothing
+#+begin_src
+> x: 9
+9
+> x: 5 - nope
+Error: undefined word: nope
+> x
+9
+> a: b: 5 + nope
+Error: undefined word: nope
+> a
+Error: undefined word: a
+> b
+Error: undefined word: b
+#+end_src
+
+* TEST m3.commas : nothing between two commas is no clause
+#+begin_src
+> ,
+> , ,
+> 1 , ,
+1
+> 1 , , 2
+2
+> 1 , , + 2
+3
+> , 1
+1
+> 1 * , , 2 + 3
+5
+> ! 3 ,, rev
+2 1 0
+> g: {x + y * 2}
+{x + y * 2}
+> g 3 ,, 5
+16
+> f: {, x , , + 1}
+{, x , , + 1}
+> f 3
+4
+#+end_src
+
+A line of only commas is empty, so it prints nothing (issue #8).
 
 * TEST m2.iota : =! n= is the ints 0 .. n-1
 #+begin_src
