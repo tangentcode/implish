@@ -60,6 +60,12 @@ The interpreter is b4 assembly in `b4/imp.b4a`, loaded after b4's
 `b4/mm.b4a`, regenerate it with `B4I=.b4-build/release/b4i node b4/mkimage.mjs`
 (`b4/test` fails while it is stale).
 
+### B4K, a K interpreter on b4
+`b4k/b4k -e '2 + 3 * 5'` evaluates K on the b4 vm: right to left, and each verb
+takes the whole expression on its right. `b4k/b4k.b4a` loads on top of the
+unchanged `b4/imp.b4a` and uses its primitives, so a change there can change B4K:
+run `b4k/test` too. Implish itself stays left to right. See `b4k/README.md`.
+
 ## Architecture
 
 ### Core Modules (*.mts files)

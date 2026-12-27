@@ -1,0 +1,9 @@
+#!/bin/sh
+# b4k/test : build what the tests of B4K need, then run b4k/run-tests.mjs.
+# Needs node_modules (npm ci). The b4 checkout is only read.
+set -eu
+ROOT=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+npm run build --silent                      # dist/, for b4's js vm
+[ -x .b4-build/release/b4i ] || b4/imp-b4 -e ''   # builds the Rust b4i
+B4K_B4I=$ROOT/.b4-build/release/b4i exec node b4k/run-tests.mjs

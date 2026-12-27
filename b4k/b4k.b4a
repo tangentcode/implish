@@ -1,0 +1,488 @@
+# b4k.b4a : B4K, a K interpreter on the b4 virtual machine
+#
+# this file is only the K part: the parser and the evaluator. all the
+# rest is shared with implish on b4, which is loaded first, unchanged:
+#
+#   b4i -a $B4/b4a/pre.b4a -a b4/mm.b4a -a b4/imp.b4a -a b4k/b4k.b4a
+#
+# from b4/mm.b4a: memory. from b4/imp.b4a: arrays, variables, the
+# primitives (+ - * ^ ! rev), output, and the token matchers. words
+# named imp-* and mm-* are theirs. the words here are named k-*, but
+# for imp-eval at the end, which replaces the implish one, so that the
+# same drivers (b4/imp-b4.mjs, b4/imp-b4-js) run both interpreters.
+#
+# the rules are those of IK, the K interpreter in ik/ (see README.md):
+#
+#   - code runs right to left, with no precedence.
+#   - a dyad takes the whole expression on its right: 2 + 3 * 5 is 17.
+#   - a prefix verb takes the whole expression on its right as its
+#     argument: rev a + b is rev (a + b).
+#   - "name:" assigns the whole expression on its right.
+#   - "," is a verb: join after a term, enlist as a prefix.
+#   - ";" and "|" end a statement. nothing else does: a term with a
+#     term after it is an indexing or a call in K, and an error here.
+#
+# array types: 0 ints, 2 name, 3 set-word and 4 lambda are as in
+# imp.b4a. type 1 (a node: an array that owns its items) is there the
+# token tree or the variables. here it is also two kinds of value, and
+# imp-drop, imp-dcopy and imp-owned work on them as they are:
+#
+#   function   its items are a function and its first arguments, and
+#              d1 is how many more arguments it takes (at least 1)
+#   list       its items are values, and d1 is 0
+#
+# types 6 7 8 are syntax tree nodes (see "parsing"), never values.
+#
+# tokens are as in imp.b4a, with two more separators: 6 for ";" and
+# $0E for "|". the token 2, a separator there, is here the dyad ",",
+# and the cell $0A is the monad ",". ownership and errors are as in
+# imp.b4a too.
+#
+# registers: E X Y Z F and pre's K M S N, as in imp.b4a. also T (token
+# list), I (token index), L (end of the statement), B (was the last
+# term a bare verb?) and D (see "nesting").
+
+#-- strings ---------------------------------------------------
+
+:k-e-set1 ."SET symbol "
+:k-e-set2 ." has no right-hand side"
+:k-e-nfn ."not a function: "
+:k-e-comp ."b4k has no verb composition"
+:k-e-nil ."b4k has no nil: empty function"
+:k-e-deep ."nested too deeply"
+:k-e-juxt ."two terms with no verb between them"
+:k-s-fn1 ."<fn[_]>"
+:k-s-fn2 ."<fn[_; _]>"
+:k-s-sc 02 '; 20                      # "; "
+:k-s-cs 02 ', 20                      # ", "
+
+#-- nesting ---------------------------------------------------
+# b4's control stack has 256 cells, and running past its end stops the
+# vm. so each word that recurses adds to @D the cells that one level of
+# it takes, and gives them back at the end, also after an error. over
+# the limit is an error. the limit leaves about 60 cells for the words
+# at the two ends: the drivers' and k-eval's, and imp-dcopy and such,
+# which recurse into values. a function value (or lambda) keeps in d2
+# how deep its own nesting is, at most 12.
+
+:k-in                                 # (n-) go n cells deeper; sets E if that is too deep
+   +D zp @D li BC 00 00 00 lt nt .i li `k-e-deep imp-fail .t rt
+:k-out c0 sw sb +D zp rt              # (n-) and back
+
+:k-depth                              # (x-n) how deep token or value x is nested
+   du imp-ptr? nt .i zp c0 rt .t
+   du ri du c1 eq sw lb 04 eq or .i lb 10 ad ri rt .t zp c0 rt
+
+:k-nest                               # (a-a) set the depth of a, a new lambda or function value;
+   c0 ov imp-n du .i .f               # too deep: a is freed and a is 0 (am)
+      ov cd du dc c1 sb imp-it ri k-depth   # (amd)
+      ov ov lt .i sw .t zp .n
+   .e zp .t
+   c1 ad ov lb 10 ad wi
+   du lb 10 ad ri lb 0C sw lt .i li `k-e-deep imp-fail imp-drop c0 .t rt
+
+#-- showing values --------------------------------------------
+
+:k-showl                              # (l-) print lambda l as {tokens}
+   lb '{ imp-emit
+   du imp-n du .i
+      sw c0 imp-it sw                 # (pn)
+      .f du ri cl >k-showt c4 ad      # a space after each token but the last
+         cd du dc c1 eq nt .i lb 20 imp-emit .t .n
+   .e zp .t zp
+   lb '} imp-emit rt
+
+:k-showt                              # (c-) print token c as source
+   du lb 06 eq .i zp lb '; imp-emit rt .t
+   du lb 0E eq .i zp lb '| imp-emit rt .t
+   du imp-ptr? .i du ri lb 04 eq .e c0 .t .i k-showl rt .t
+   imp-showt rt
+
+:k-showf                              # (v-) a function value: <fn[_; _]>, +[1], {x + y}[3]
+   du imp-n c1 eq .i                  # a primitive alone
+      lb 0C ad ri c2 eq .i li `k-s-fn2 .e li `k-s-fn1 .t imp-puts rt .t
+   du c0 imp-it ri                    # the function, then its arguments
+   du imp-ptr? .i du ri c1 eq .e c0 .t .i k-showf .e k-showt .t
+   lb '[ imp-emit
+   du imp-n c1 sb sw c1 imp-it sw     # (pn)
+   .f du ri cl >k-showx c4 ad
+      cd du dc c1 eq nt .i li `k-s-sc imp-puts .t .n
+   zp lb '] imp-emit rt
+
+:k-list? du ri c1 eq sw lb 0C ad ri c0 eq an rt   # (x-?) is value x a list?
+:k-verb? du ri c0 eq sw k-list? or nt rt           # (x-?) is value x a function?
+
+:k-sepr                               # (xy-) what goes between items x and y of a list, as IK
+   ov k-verb? ov k-verb? or .i zp zp li `k-s-sc imp-puts rt .t
+   ri sw ri or .i lb 20 imp-emit .e li `k-s-cs imp-puts .t rt
+
+:k-showls                             # (l-) print list l: [1, 2; +[3]]
+   lb '[ imp-emit
+   du imp-n sw c0 imp-it sw           # (pn)
+   .f du ri cl >k-showx
+      cd du dc c1 eq nt .i du ri ov c4 ad ri k-sepr .t
+      c4 ad .n
+   zp lb '] imp-emit rt
+
+:k-showx                              # (x-) print value x
+   du ri lb 04 eq .i k-showl rt .t
+   du ri c1 eq .i du k-list? .i k-showls .e k-showf .t rt .t
+   du imp-n c0 eq .i zp rt .t
+   li `imp-s-sp imp-showv rt
+
+:k-show                               # (x-) print value x as a line's result; 0 prints nothing
+   du c0 eq .i zp rt .t
+   du ri c0 eq .i imp-show rt .t k-showx rt
+
+#-- primitives -----------------------------------------------
+# the shared ones are in imp.b4a. these are the ones that make or take
+# lists, which implish on b4 doesn't have. as there: a dyad is
+# (xy-xyz), a monad (x-xz), and z is 0 with E set on failure.
+
+:k-items du k-verb? .i zp c1 rt .t imp-n rt   # (x-n) how many items join takes from x
+
+:k-item                               # (xi-v) a copy of item i of x, as a value; 0 on failure
+   ov k-verb? .i zp imp-dcopy rt .t
+   ov ri .i imp-it ri imp-dcopy rt .t
+   imp-it ri c0 c1 imp-new            # an int: an atom (nv)
+   du c0 eq .i sw zp rt .t
+   c0 ov imp-rk wi
+   sw ov c0 imp-it wi rt
+
+:k-joini                              # (xy-xyz) join two int arrays
+   ov imp-n ov imp-n ad c0 sw imp-new du c0 eq .i rt .t
+   !Z !Y !X
+   @X c0 imp-it @Z c0 imp-it @X imp-n imp-move
+   @Y c0 imp-it @Z @X imp-n imp-it @Y imp-n imp-move
+   @X @Y @Z rt
+
+:k-join                               # x , y: ints if both are, or else a list
+   ov ri ov ri or c0 eq .i k-joini rt .t
+   ov k-items ov k-items ad c1 sw imp-new du c0 eq .i rt .t
+   du imp-clear !Z !Y !X
+   @Z imp-n .f
+      cd du dc c1 sb                  # (i)
+      du @X k-items lt .i @X ov .e @Y ov @X k-items sb .t k-item   # (iv)
+      sw @Z sw imp-it wi .n
+   @X @Y @Z
+   @E .i imp-drop c0 .e k-nest .t rt
+
+:k-enlist                             # , x: a list with one item
+   c1 c1 imp-new du c0 eq .i rt .t    # (xz)
+   du imp-clear
+   ov imp-dcopy ov c0 imp-it wi
+   @E .i imp-drop c0 .e k-nest .t rt
+
+:k-rev                                # rev: the shared one reverses cells. so it can also
+   du k-list? nt .i imp-rev rt .t     # reverse a list: a copy, that is of type 0 meanwhile
+   du imp-dcopy du c0 eq .i rt .t     # (xz)
+   c0 ov wi imp-rev                   # (xzr) r now holds z's items
+   du c0 eq .i zp c1 ov wi imp-drop c0 rt .t
+   sw mm-free
+   c1 ov wi k-nest rt
+
+:k-op                                 # (c-a) code for primitive c
+   du c2 eq .i zp li `k-join rt .t
+   du lb 0A eq .i zp li `k-enlist rt .t
+   c4 dv imp-op du li `imp-rev eq .i zp li `k-rev .t rt
+
+#-- lexing ----------------------------------------------------
+# imp-tok lexes every token but these: ; and | (implish on b4 has no
+# statements), and { (so that a lambda's body can hold them).
+
+:k-sep-tok                            # (tc-t) separator c at t's end
+   sw imp-room @E .i sw zp rt .t sw imp-put rt
+
+:k-seq                                # (t-t?) lex onto t up to the end (?=0) or a } (?=-1)
+   .w n1 !M ws* ch @E nt an .d
+      imp-at lb '} chr @M .i n1 rt .t
+      cl >k-tok .o
+   c0 rt
+
+:k-lam                                # (t-t) a lambda {...} at t's end; @K is past the {
+   imp-room @E .i rt .t
+   lb 04 c0 imp-new du c0 eq .i zp rt .t   # (tl)
+   k-seq @E .i zp imp-drop rt .t
+   nt .i li `imp-e-open imp-fail imp-drop rt .t
+   du imp-arity ov lb 0C ad wi        # d1 = arity
+   k-nest du c0 eq .i zp rt .t imp-put rt
+
+:k-tok                                # (t-t) lex the token at @K onto t
+   imp-at lb '; chr @M .i lb 06 k-sep-tok rt .t
+   imp-at lb '| chr @M .i lb 0E k-sep-tok rt .t
+   imp-at lb '{ chr @M .i
+      lb 10 k-in @E nt .i k-lam .t lb 10 k-out rt .t
+   imp-tok rt
+
+:k-load                               # (a-t) token list for the line at a; 0 on failure
+   !K c1 c0 imp-new du c0 eq .i rt .t
+   k-seq .i li `imp-e-close imp-fail .t rt
+
+#-- parsing ---------------------------------------------------
+# a statement is parsed into a small syntax tree before any of it
+# runs. the parse looks up each word once, to learn if it is a verb
+# and how many arguments it takes. the parser reads tokens @I..@L-1
+# (one statement) of the token list @T.
+#
+# a tree node is a token of @T (a leaf: the tree only borrows it), the
+# cell $0A (enlist), or an array that the tree owns:
+#
+#   6 chain    t d t d t: terms with a dyad between each two. the
+#              first dyad takes all that is on its right
+#   7 call     a prefix verb, and its argument if it has one
+#   8 set      a set-word token and the expression it names
+
+:k-parity                             # (c-a) how many arguments primitive c takes
+   du c2 eq .i rt .t du lb 0A eq .i zp c1 rt .t
+   c4 dv imp-ndy lt .i c2 rt .t c1 rt
+
+:k-va                                 # (x-a) how many arguments function x takes; -1 if x isn't one
+   du imp-ptr? nt .i k-parity rt .t
+   du k-verb? .i lb 0C ad ri rt .t
+   zp n1 rt
+
+:k-kind                               # (c-k) token c's part of speech: -2 a set-word, -1 a noun,
+   du imp-ptr? nt .i k-parity rt .t   # or else a verb, and k is how many arguments it takes
+   du ri c0 eq .i zp n1 rt .t
+   du ri lb 03 eq .i zp c0 c2 sb rt .t
+   du ri lb 04 eq .i lb 0C ad ri du c0 eq .i zp n1 .t rt .t   # {1 + 2} is a noun
+   imp-find du n1 eq .i rt .t         # a name: a verb if it holds a function now
+   c1 ad @imp-env sw imp-it ri k-va rt
+
+:k-done? @I @L lt nt rt               # (-?) is the statement used up?
+:k-peek @T @I imp-it ri imp-res rt    # (-c) the next token, staying put
+:k-next k-peek c1 +I zp rt            # (-c) the next token
+
+:k-free                               # (n-) free tree n; its leaves stay
+   du imp-ptr? nt .i zp rt .t
+   du ri lb 06 lt .i zp rt .t
+   du imp-n du .i .f du cd du dc c1 sb imp-it ri k-free .n .e zp .t
+   mm-free rt
+
+:k-add                                # (ax-a) put x at the end of tree node a; on failure both
+   sw imp-room @E .i k-free k-free c0 rt .t   # are freed and a is 0
+   sw imp-put rt
+
+:k-mk1                                # (tx-a) a type t tree node that holds x; on failure x
+   sw lb 03 imp-new                   # is freed and a is 0
+   du c0 eq .i zp k-free c0 rt .t
+   c0 ov imp-d0 wi
+   sw k-add rt
+
+:k-undef?                             # (c-c?) is token c a name with no value?
+   du imp-ptr? .i du ri c2 eq .e c0 .t nt .i c0 rt .t
+   du imp-find n1 eq rt
+
+:k-dyad?                              # (n-n?) is a dyad next, after term n? at the end of the
+   k-done? .i c0 rt .t                # statement, no. anything else is an error: n is freed,
+   k-peek k-kind                      # and n is 0
+   du c2 eq .i zp n1 rt .t
+   sw k-free                          # (k)
+   k-peek k-undef? .i li `imp-e-undef imp-fail imp-putw .e
+      ov c1 lt .i li `k-e-juxt imp-fail .e li `imp-e-mon imp-fail du k-showt .t zp .t
+   zp c0 c0 rt
+
+:k-exprf                              # (n-n) term n and the dyads after it
+   k-dyad? nt .i rt .t
+   lb 06 sw k-mk1 du c0 eq .i rt .t
+   .w k-dyad? .d
+      k-next k-add du c0 eq .i rt .t
+      c0 !B
+      k-done? .i rt .t                # 2 + is +[2]
+      cl >k-term du c0 eq .i zp k-free c0 rt .t
+      k-add du c0 eq .i rt .t
+      c0 !B
+   .o rt
+
+:k-expr                               # (-n) a whole expression: a term and the dyads after it
+   lb 05 k-in
+   @E .i c0 .e cl >k-term du .i k-exprf .t .t
+   lb 05 k-out rt
+
+:k-setn                               # (c-n) set-word c and the whole expression on its right
+   k-done? .i li `k-e-set1 imp-fail imp-putw li `k-e-set2 imp-puts c0 rt .t
+   k-expr du c0 eq .i sw zp rt .t     # (cr)
+   sw lb 08 sw k-mk1
+   du c0 eq .i zp k-free c0 rt .t
+   sw k-add c0 !B rt
+
+:k-verb                               # (ca-n) verb c, which takes a arguments, and the whole
+   n1 !B                              # expression on its right as its (first) argument
+   du k-done? an .i zp rt .t          # nothing there: the verb itself, a value
+   ov c2 eq .i zp zp lb 0A c1 .t      # a prefix , is enlist
+   dc lb 07 sw k-mk1 cd               # (na)
+   ov c0 eq .i zp rt .t
+   du c0 eq .i zp c0 !B rt .t         # k: {1 + 2} runs when k is named
+   dc k-expr cd                       # (nra)
+   ov c0 eq .i zp zp k-free c0 rt .t
+   c1 eq @B an .i                     # a monad whose argument is a bare verb: rev !
+      k-free k-free li `k-e-comp imp-fail c0 rt .t
+   c0 !B k-add rt
+
+:k-term                               # (-n) a noun, a set-word with its expression, or a verb
+   k-done? .i li `imp-e-arg imp-fail c0 rt .t   # with its argument; 0 on failure
+   k-next du k-kind                   # (ck)
+   du n1 eq .i zp c0 !B rt .t
+   du c0 lt .i zp k-setn rt .t
+   k-verb rt
+
+#-- evaluation ------------------------------------------------
+# a function value (type 1) is a function with its first arguments:
+# the items are the function (a primitive's cell, a lambda, or another
+# function value) and those arguments; d1 is how many more it takes.
+# + alone is such a value with no arguments. a call builds the same
+# array, a frame, and k-apply runs it or gives it back as a value.
+
+:k-fnv                                # (c-v) primitive c as a value
+   c1 c1 imp-new du c0 eq .i sw zp rt .t
+   ov ov c0 imp-it wi
+   sw k-parity ov lb 0C ad wi rt
+
+:k-run                                # (lxyz-x) run lambda l with its arguments (0: not passed)
+   @E .i imp-drop imp-drop imp-drop imp-drop c0 rt .t
+   li `imp-s-x imp-save dc li `imp-s-y imp-save dc li `imp-s-z imp-save dc
+   @E .i                              # a copy failed: give up before binding anything
+      cd imp-drop cd imp-drop cd imp-drop
+      imp-drop imp-drop imp-drop imp-drop c0 rt .t
+   li `imp-s-z imp-bindv li `imp-s-y imp-bindv li `imp-s-x imp-bindv   # (l)
+   @E .i c0 .e du cl >k-runl          # (lx)
+      du c0 eq @E nt an .i li `k-e-nil imp-fail .t .t
+   sw imp-drop                        # put x y z back, even after an error (a bind
+                                      # that failed included): this can't fail
+   cd li `imp-s-z imp-restore cd li `imp-s-y imp-restore cd li `imp-s-x imp-restore rt
+
+:k-opt                                # (Fi-x) item i of frame F, or 0 if it has none
+   du dc ov imp-n lt .i cd imp-it ri rt .t zp cd zp c0 rt
+
+:k-pcall                              # (Fh-v) primitive h with its arguments
+   ov dc du k-parity c2 eq .i
+      dc du c1 imp-it ri sw c2 imp-it ri cd   # (xyh|F)
+      k-op do sw zp sw zp
+   .e dc c1 imp-it ri cd k-op do sw zp .t
+   cd imp-drop rt                     # F goes, and the arguments with it
+
+:k-lcall                              # (F-v) a lambda with its arguments
+   dc cd du dc c0 imp-it ri
+   cd du dc c1 k-opt cd du dc c2 k-opt cd du dc lb 03 k-opt
+   cd mm-free lb 0C k-in k-run lb 0C k-out rt
+
+:k-fcall                              # (F-v) a function value gets the rest of its arguments
+   du c0 imp-it ri ov imp-n c1 sb imp-roomk   # (Fh) h may move
+   ov c0 imp-it ov sw wi
+   @E .i zp imp-drop c0 rt .t
+   !Y !X c1 !Z
+   .w @Z @X imp-n lt .d @Y @X @Z imp-it ri imp-put !Y c1 +Z zp .o
+   @X mm-free @Y cl >k-apply rt
+
+:k-partial                            # (Fan-v) fewer: F is a function that takes the other a-n
+   du c0 eq .i zp zp du c0 imp-it ri sw mm-free rt .t
+   sb ov lb 0C ad wi
+   du c0 imp-it ri                    # (Fh)
+   du imp-ptr? .i du ri c1 eq .i du imp-n c1 eq .i   # h is + as a value: +[1]
+      du c0 imp-it ri dc mm-free cd ov c0 imp-it wi k-nest rt .t .t .t
+   zp k-nest rt
+
+:k-apply                              # (F-v) apply frame F's function to its arguments; takes F.
+   du c0 imp-it ri k-va
+   du n1 eq .i zp li `k-e-nfn imp-fail du c0 imp-it ri k-showx imp-drop c0 rt .t
+   ov imp-n c1 sb                     # (Fan)
+   ov ov eq nt .i k-partial rt .t     # (n is never more than a: see k-verb and k-exprf)
+   zp zp du c0 imp-it ri              # (Fh)
+   du imp-ptr? nt .i k-pcall rt .t
+   ri lb 04 eq .i k-lcall rt .t
+   k-fcall rt
+
+:k-ref                                # (w-v) the value of name w
+   du imp-find du n1 eq .i zp li `imp-e-undef imp-fail imp-putw c0 rt .t
+   sw zp c1 ad @imp-env sw imp-it ri imp-dcopy rt
+
+:k-ev                                 # (n-v) run tree n; v is 0 on failure
+   @E .i zp c0 rt .t
+   du imp-ptr? nt .i k-fnv rt .t
+   du ri c0 eq .i imp-copy rt .t
+   du ri c2 eq .i k-ref rt .t
+   du ri lb 06 lt .i imp-dcopy rt .t  # a lambda
+   lb 03 k-in
+   @E .i zp c0 .e
+      du ri lb 06 eq .i cl >k-chain .e
+         du ri lb 07 eq .i cl >k-call .e cl >k-evset .t .t .t
+   lb 03 k-out rt
+
+:k-evfn                               # (n-f) the function at n; a primitive stays a cell
+   du imp-ptr? nt .i rt .t k-ev rt
+
+:k-evset                              # (n-v) name: expression -- the value, assigned
+   du c1 imp-it ri k-ev               # (nv)
+   du c0 eq .i sw zp rt .t
+   du imp-dcopy du c0 eq .i zp imp-drop zp c0 rt .t
+   dc sw c0 imp-it ri imp-copy        # (vw|y)
+   du c0 eq .i zp imp-drop cd imp-drop c0 rt .t
+   lb 02 ov wi                        # w is a name: the env's keys all are
+   cd imp-set @E .i imp-drop c0 .t rt
+
+:k-call                               # (n-v) a verb and its arguments. the function is looked
+   c1 ov imp-n imp-new du c0 eq .i sw zp rt .t   # up first; the last argument runs first
+   du imp-clear
+   ov c0 imp-it ri k-evfn ov c0 imp-it wi
+   ov imp-n c1 sb du .i .f
+      ov cd du dc imp-it ri k-ev
+      ov cd du dc imp-it wi .n
+   .e zp .t
+   sw zp
+   @E .i imp-drop c0 rt .t
+   k-apply rt
+
+:k-chain                              # (n-v) t d t d t, from the right: 2 + 3 * 5 is 2 + (3 * 5)
+   du imp-n c2 dv c1 sw imp-new       # (nG) G: a frame for each dyad
+   du c0 eq .i sw zp rt .t
+   du imp-clear !Y !X                 # the functions are looked up first, as in k-call
+   @Y imp-n .f
+      c1 lb 03 imp-new du .i
+         du imp-clear
+         du @Y cd du dc c1 sb imp-it wi
+         @X cd du dc c2 ml c1 sb imp-it ri k-evfn
+         sw c0 imp-it wi
+      .e zp .t .n
+   @X @Y
+   @E .i imp-drop zp c0 rt .t
+   ov imp-n c1 an .i ov du imp-n c1 sb imp-it ri k-ev .e c0 .t   # (nGv) the last term
+   ov imp-n .f                        # each dyad, from the right, with v on its right
+      ov cd du dc c1 sb imp-it du ri sw c0 sw wi   # (nGvF) its frame, out of G
+      sw du .i ov c2 imp-it wi .e zp c2 ov imp-d0 wi .t   # 2 + has nothing there: +[2]
+      @E .i imp-drop c0 .e
+         dc ov cd sw cd du dc c2 ml c2 sb imp-it ri k-ev   # (nGFx) the term on its left
+         ov c1 imp-it wi
+         @E .i imp-drop c0 .e
+            k-apply .t .t
+   .n
+   sw imp-drop sw zp rt
+
+#-- statements ------------------------------------------------
+# ; and | end a statement. each one is parsed after the one before it
+# ran, so it sees the words that one defined.
+
+:k-semi? du lb 06 eq sw lb 0E eq or rt   # (c-?) is token c a ; or a | ?
+
+:k-send                               # (s-e) the next ; or | from token s on, or the end
+   .w du @T imp-n lt .i @T ov imp-it ri k-semi? nt .e c0 .t .d c1 ad .o rt
+
+:k-runl                               # (t-v) run token list t; v: the last statement's value,
+   @T dc @I dc @L dc                  # 0 if there is none, or on failure
+   !T c0 !I c0                        # (v)
+   .w @I @T imp-n lt @E nt an .d
+      @I k-send !L
+      @I @L lt .i
+         k-expr du .i du k-ev sw k-free .t
+         sw imp-drop .t
+      @L c1 ad !I .o
+   @E .i imp-drop c0 .t
+   cd !L cd !I cd !T rt
+
+:k-eval                               # (a-) evaluate the line at a, print its value
+   c0 !E c0 !D
+   k-load du c0 eq .i zp rt .t        # (t)
+   @E .i imp-drop rt .t               # it didn't lex
+   du k-runl sw                       # (xt) a line with no statement prints nothing
+   imp-drop @E nt .i du k-show .t imp-drop rt
+
+:imp-eval k-eval rt                   # (a-) the word that the drivers call

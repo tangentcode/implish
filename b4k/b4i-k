@@ -1,0 +1,7 @@
+#!/bin/sh
+# b4i-k : a b4i that also loads b4k.b4a, after the files on its command line.
+# b4/imp-b4.mjs and b4/mkimage.mjs load pre, mm and imp.b4a themselves, so
+# with B4I set to this script they run B4K. B4K_B4I is the real b4i.
+# B4K_B4A=file.b4a loads another file in place of b4k.b4a (for tests).
+HERE=$(CDPATH= cd "$(dirname "$0")" && pwd)
+exec "${B4K_B4I:?set B4K_B4I to a b4i binary (b4k/b4k does this for you)}" "$@" -a "${B4K_B4A:-$HERE/b4k.b4a}"

@@ -13,6 +13,8 @@
     "repl": "node dist/imp-cmd.mjs",
     "test:b4": "b4/test",
     "b4": "b4/imp-b4",
+    "test:b4k": "b4k/test",
+    "b4k": "b4k/b4k",
     "impws": "node dist/impws.mjs"
   },
   "repository": {

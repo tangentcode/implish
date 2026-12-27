@@ -1,0 +1,246 @@
+#+title: B4K: tests of B4K only
+#+tanco-format: 0.2
+#+name: b4k-only
+#+todo: TODO | DONE TEST
+
+What B4K does in another way than IK: its limits, each with an error
+message, and 32-bit ints. Run with =b4k/test=. The tests that B4K and IK
+share are in [[file:b4k-tests.org][b4k-tests.org]].
+
+* TEST b4k.terms : a term with a term after it is an error
+#+begin_src
+> a: 10 20 30
+10 20 30
+> a 1
+Error: two terms with no verb between them
+> + a 10
+Error: two terms with no verb between them
+> x: 12  y: 34
+Error: two terms with no verb between them
+> x
+Error: undefined word: x
+> 1 rev 2
+Error: not a dyad: rev
+> 2 !
+Error: not a dyad: !
+> 1 2 rev
+Error: not a dyad: rev
+> 1 {x} 2
+Error: not a dyad: {x}
+> k: {7}
+{7}
+> 1 k
+Error: two terms with no verb between them
+> q: {x + y + z}
+{x + y + z}
+> 1 q 2
+Error: not a dyad: q
+> 1 zork
+Error: undefined word: zork
+#+end_src
+
+In K this is an indexing or a call, and in IK too (=a 1= is =a[1]=, 20).
+B4K has no indexing yet. Verbs are never postfix, as in K. Nothing in
+the statement runs: =x= stays unbound.
+
+* TEST b4k.compose : a verb whose argument is a bare verb
+#+begin_src
+> rev !
+Error: b4k has no verb composition
+> , rev
+Error: b4k has no verb composition
+> rev {x}
+Error: b4k has no verb composition
+> f: {x * 10}
+{x * 10}
+> f rev
+Error: b4k has no verb composition
+> r: rev !
+Error: b4k has no verb composition
+> r
+Error: undefined word: r
+> rev rev 1 2 3
+1 2 3
+#+end_src
+
+IK makes a composition here. B4K has none.
+
+* TEST b4k.nil : a lambda with no statement has no value
+#+begin_src
+> k: {}
+{}
+> k
+Error: b4k has no nil: empty function
+> 1 + k
+Error: b4k has no nil: empty function
+> c: { .: only a comment :. }
+{}
+> c
+Error: b4k has no nil: empty function
+> 7
+7
+#+end_src
+
+In IK the call gives nil.
+
+* TEST b4k.syntax : syntax that B4K does not have
+#+begin_src
+> (1 + 2) * 3
+Error: unsupported syntax at: (
+> [1 + 2]
+Error: unsupported syntax at: [
+> 1 2 ,x
+Error: unsupported syntax at: ,
+> !10
+Error: undefined word: !10
+> 1.5
+Error: undefined word: .5
+> :x
+Error: undefined word: :x
+> "abc"
+Error: undefined word: "abc"
+> 1 .| 2
+Error: undefined word: .|
+#+end_src
+
+No groups, blocks, get-words, floats, strings or symbols. A comma needs a
+space after it: =,x= is an unquote for the loader (an error in IK too).
+
+* TEST b4k.delims : an open comment or lambda is an error, not a wait
+#+begin_src
+> .: open
+Error: unterminated comment
+> 1 .: a .: b :. 2
+Error: unterminated comment
+> {1 + 2
+Error: unclosed {
+> { {1 }
+Error: unclosed {
+> 1 }
+Error: unexpected }
+> 6 * 7
+42
+#+end_src
+
+* TEST b4k.lists : the shared primitives take int arrays only
+#+begin_src
+> l: 1 2 , + 1
+[1, 2; +[1]]
+> l + 1
+Error: expected number or vector
+> 1 + , 5
+Error: expected number or vector
+> 1 + {x}
+Error: expected number or vector
+> 2 ^ , 1
+Error: expected number or vector
+> ! , 5
+Error: expected number or vector
+> ! 2 3
+Error: ! needs a single int
+> rev 5
+Error: toArray expects list, vector, or string
+> rev + 1
+Error: toArray expects list, vector, or string
+#+end_src
+
+IK gives an empty result for =!= of a list or a vector.
+
+* TEST b4k.join-name : a comma with nothing on its right shows as a comma
+#+begin_src
+> 1 2 ,
+,[1 2]
+> j: 1 2 ,
+,[1 2]
+> j 3
+1 2 3
+> ,
+<fn[_; _]>
+#+end_src
+
+IK shows the first one as =concat[1 2]=.
+
+* TEST b4k.pow : ^ is int-only
+#+begin_src
+> 2 ^ -1
+Error: ^ needs a non-negative exponent
+> 2 ^ 31
+0N
+> 3 ^ 40
+689956897
+> 7 ^ 13
+-1895237401
+#+end_src
+
+* TEST b4k.wrap : ints wrap at 32 bits
+#+begin_src
+> 2147483647 + 1
+0N
+> 2147483647 + 2
+-2147483647
+> 0 - 0N
+0N
+> 65536 * 65536
+0
+> 2147483648
+0N
+> 4294967297
+1
+#+end_src
+
+* TEST b4k.memory : values live in mm's arena
+#+begin_src
+> ! 100000
+Error: out of memory
+> ! 1073741824
+Error: out of memory
+> 1 + ! 10
+1 2 3 4 5 6 7 8 9 10
+> 0 * ! 5000
+Error: out of memory
+> x: ! 3000 ; 0
+0
+> x , x
+Error: out of memory
+> x: 1
+1
+> x
+1
+#+end_src
+
+The arena has 26k. Running out is an error that changes nothing, and the
+next line has the whole arena again. =b4k/run-tests.mjs= fails each
+allocation of many lines in turn, to check this at each step.
+
+* TEST b4k.deep-value : a value can be nested at most 12 deep, a lambda in the source 11
+#+begin_src
+> p: + 1
++[1]
+> p: + p ; p: + p ; p: + p ; p: + p ; p: + p ; p: + p ; p: + p ; p: + p ; p: + p ; p: + p ; p: + p
++[+[+[+[+[+[+[+[+[+[+[+[1]]]]]]]]]]]]
+> q: + p
+Error: nested too deeply
+> , p
+Error: b4k has no verb composition
+> 1 + 1
+2
+> { { { { { { { { { { { {1} } } } } } } } } } }
+Error: nested too deeply
+> 1 + 1
+2
+#+end_src
+
+* TEST b4k.deep-code : too much nesting is an error; it does not stop the vm
+#+begin_src
+> f: {f x}
+{f x}
+> f 1
+Error: nested too deeply
+> rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev rev 1 2
+Error: nested too deeply
+> 1 + 1
+2
+#+end_src
+
+b4's control stack has 256 cells. About 11 calls can be active at once.
+Implish on b4 has no such check: there, =f 1= stops the vm.

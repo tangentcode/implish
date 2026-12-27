@@ -160,4 +160,6 @@ b4/imp-b4                  # line repl
 b4/test                    # tests, on both the TS and b4 implementations
 ```
 
+A second interpreter on b4, [B4K](b4k/README.md), runs K: right to left, with the same primitives. Implish itself runs left to right.
+
 If you'd like to talk to me about this, you can join the #implish discord channel from the  [TangentCode community page](https://tangentcode.com/community) or [find me on your favorite platform](http://tangentstorm.com/).
