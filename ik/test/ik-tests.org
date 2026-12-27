@@ -1,0 +1,288 @@
+#+title: IK: evaluation rules of K
+#+tanco-format: 0.2
+
+Tests for the K interpreter in ik/ (issue 21). See ik/README.md for the rules.
+Run: npm run test:ik (after npm run build).
+
+* TEST issue-21-lines : the required results from the issue
+#+begin_src
+> 2 + 3 * 5
+17
+> rev 1 2 3 + 10 20 30
+33 22 11
+> a: 1 + ! 3 ; rev a + 10 * a
+33 22 11
+#+end_src
+
+* TEST issue-21-comma : the comma is the join verb of K
+#+begin_src
+> a: 1 + ! 3 ; rev a , + 10 * a
+[+[10 20 30]; 3, 2, 1]
+> imparse '[rev a , + 10 * a]
+rev[,[a ; +[*[10 ; a]]]]
+> rev a , 10 * a
+30 20 10 3 2 1
+> (rev a) + 10 * a
+13 22 31
+#+end_src
+
+=+= after the comma has no noun on its left, so it is a prefix verb. The shared =+= has only a dyadic form, so it gives the projection =+[10 20 30]=. The comma joins that to =a=, and =rev= reverses the result.
+
+* TEST dyad-chain : a dyad takes everything to its right
+#+begin_src
+> 10 - 5 - 2
+7
+> 2 * 3 + 4
+14
+> (2 * 3) + 4
+10
+> 1 + 2 * ! 4
+1 3 5 7
+> imparse '[1 - 2 - 3]
+-[1 ; -[2 ; 3]]
+#+end_src
+
+* TEST monad : a monad takes everything to its right
+#+begin_src
+> ! 2 * 3
+0 1 2 3 4 5
+> (! 2) * 3
+0 3
+> rev rev 1 2 3 + 1
+2 3 4
+> 100 + rev 1 2 3 * 2
+106 104 102
+> +/ 1 2 3 + 1
+9
+> imparse '[rev a + 10 * a]
+rev[+[a ; *[10 ; a]]]
+#+end_src
+
+* TEST recursion : a recursive call needs no brackets
+#+begin_src
+> fact: {ite[x < 2; 1; x * fact x - 1]}
+{ite[x < 2 ; 1 ; x * fact x - 1]}
+> fact 5
+120
+#+end_src
+
+* TEST set-word : a set-word takes everything to its right
+#+begin_src
+> x: 2 + 3 * 4
+14
+> 1 + y: 2 * 3
+7
+> y
+6
+> a: b: 5
+5
+> a + b
+10
+> f: {x + 1} 5
+6
+> z:
+Error: SET symbol z has no right-hand side
+#+end_src
+
+* TEST arg-order : arguments run right to left
+#+begin_src
+> x + x: 5
+10
+> o: 0; +[o: o + 1; o: o * 10]
+1
+> o: 0; (o: o + 1) + (o: o * 10)
+1
+> (echo "a") + echo[2]
+2
+a
+Error: expected number or vector, got: NIL
+> d: :[`a echo 1; `b echo 2]; keys d
+2
+1
+`a `b
+#+end_src
+
+* TEST projection : a verb with too few arguments gives a projection
+#+begin_src
+> + 1
++[1]
+> 2 +
++[2]
+> + 2 * 3
++[6]
+> f: {x + y * 2}
+{x + y * 2}
+> 3 f 5
+13
+> f[3; 5]
+13
+> f[3] 5
+13
+> f[1; 2; 3]
+Error: [project] f: valence error: expected 2 args, got 3
+> ![2; 10]
+Error: [project] !: valence error: expected 1 args, got 2
+#+end_src
+
+* TEST noun-apply : a noun applies to the expression on its right
+#+begin_src
+> a: 10 20 30 40
+10 20 30 40
+> a 1
+20
+> a 1 + 1
+30
+> a[0 2]
+10 30
+> a rev 0 1
+20 10
+> (rev !) 5
+4 3 2 1 0
+> (+) 1
++[1]
+> f: {x + 1}
+{x + 1}
+> (:f) 5
+6
+> get[`f] 5
+6
+> {x * 2} 4
+8
+> 2 !
+Error: at expects integer or list of integers as index
+#+end_src
+
+K has no postfix verbs. =2 != applies the number 2 to =!=, and that is an error.
+
+* TEST noun-apply-order : the right side of an application runs first
+#+begin_src
+> o: 0; ((o: o + 1) , 5) (o: o * 10)
+1
+> o
+1
+#+end_src
+
+* TEST dict-index : a dictionary is indexed by a symbol
+#+begin_src
+> d: :[`a 42; `b 1 , 2]
+:[`a 42; `b 1 2]
+> d`a
+42
+> (:d)`a
+42
+> d[`b]
+1 2
+> d[`b; 1]
+2
+> d`a `b
+[42, 1 2]
+> :[`b 7]`b
+7
+> :[`b]
+Error: dictionary key without value
+#+end_src
+
+* TEST comma : join after a noun, enlist as a prefix
+#+begin_src
+> 1 2 , 3 4
+1 2 3 4
+> 1 , 2 + 3
+1 5
+> , 5
+[5]
+> count , 1 2 3
+1
+> 1 2 ,
+concat[1 2]
+> ,[1; 2]
+1 2
+> over[,; [1 2; 3 4]]
+1 2 3 4
+> 1 ,2
+Error: put a space after the comma: , 2
+#+end_src
+
+The loader reads =,2= as an unquote. Without the error, =1 ,2= would give a wrong result with no message.
+
+* TEST statements : ; ends a statement, and each statement is parsed after the one before it runs
+#+begin_src
+> x: 5 ; 1 + x
+6
+> g: {x + 1}; g 5
+6
+> ;; 3 ;
+3
+#+end_src
+
+* TEST data-block : [ ] blocks are data and are not run
+#+begin_src
+> [1 + 2]
+'[1 + 2]
+> count [a b c]
+3
+> [1 2; 3 4]
+[1 2, 3 4]
+> type? [undefined-word]
+lst!
+> x: [5]
+[5]
+> set[`x; [5]]
+[5]
+> x
+[5]
+#+end_src
+
+* TEST quasiquote : a comma in a quasiquote is an unquote
+#+begin_src
+> x: 42
+42
+> `[1 + ,x]
+'[1 + 42]
+#+end_src
+
+* TEST code-words : words that run code use the rules of IK
+#+begin_src
+> value "2 * 3 + 4"
+14
+> value :[`a 1; `b 2]
+1 2
+> ite[1; 2 * 3 + 4; 0]
+14
+> cond[0; 1; 1; 2 * 3 + 4; 0]
+14
+> n: 3; while[n > 0; n: n - 1]; n
+0
+> each[{x - 1 - x}; 5 7]
+9 13
+#+end_src
+
+* TEST help : ? takes the next token as it is and never runs it
+#+begin_src
+> x: 0; ? (x: 1); x
+? expects a symbol or string
+0
+> ? rev
+reverse a list, vector, or string
+  arity: 1
+> ? `rev
+reverse a list, vector, or string
+  arity: 1
+> ? rev 1
+Error: too many words after ?
+#+end_src
+
+* TEST nested-groups : deep nested ( ) groups parse in linear time
+#+begin_src
+> rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (1 2 3)))))))))))))))))))))))))
+3 2 1
+#+end_src
+
+* TEST errors : an error leaves the words as they were
+#+begin_src
+> x: 7; f: {zork x}
+{zork x}
+> f 1
+Error: undefined word: zork
+> x
+7
+#+end_src

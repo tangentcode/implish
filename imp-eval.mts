@@ -57,7 +57,7 @@ export function resetWords() {
 
 // Scan AST for implicit parameters x, y, z to determine function arity
 // Does NOT scan inside nested curly brace functions
-function scanArity(body: ImpVal[]): number {
+export function scanArity(body: ImpVal[]): number {
   let hasZ = false, hasY = false, hasX = false
 
   function scan(x: ImpVal): void {
